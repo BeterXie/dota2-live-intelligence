@@ -1,0 +1,93 @@
+import { Badge } from "@fluentui/react-components";
+import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
+import type { LiveMatchSummary } from "../domain/matches";
+import { Freshness } from "./Freshness";
+import { ReadinessPanel } from "./ReadinessPanel";
+
+function formatOdds(value: number): string {
+  return value.toFixed(2);
+}
+
+export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asOf: string }) {
+  const asOfTimestamp = Date.parse(asOf);
+  return (
+    <div className="match-detail-shell">
+      <header className="match-detail-header">
+        <div>
+          <span className="match-kicker">
+            <Badge appearance="tint" color="danger">实时</Badge>
+            {match.tournament || "未标注赛事"}
+          </span>
+          <h1>{match.teamOneName || "队伍一待确认"}<span>vs</span>{match.teamTwoName || "队伍二待确认"}</h1>
+          <p>
+            {match.bestOf ? `BO${match.bestOf}` : "BO 未知"}
+            <span aria-hidden> / </span>
+            地图待确认
+            <span aria-hidden> / </span>
+            比赛 ID {match.matchId}
+          </p>
+        </div>
+        <div className="match-source">
+          <span><Database aria-hidden size={16} />来源 PostgreSQL / {match.source}</span>
+          <Freshness observedAt={match.updatedAt} now={asOfTimestamp} />
+        </div>
+      </header>
+
+      <div className="workspace-grid">
+        <main className="live-workspace">
+          <div className="section-heading">
+            <span>
+              <small>所选比赛与地图</small>
+              <h2>实时比赛工作区</h2>
+            </span>
+            <span className="map-chip">待确认地图</span>
+          </div>
+
+          <section className="score-shell" aria-label="比赛状态占位">
+            <div className="team-score">
+              <small>队伍一</small>
+              <strong>{match.teamOneName || "待确认"}</strong>
+              <span>状态待接入</span>
+            </div>
+            <div className="live-axis">
+              <Pulse aria-hidden size={27} weight="duotone" />
+              <strong>实时状态待接入</strong>
+              <small>比分、时钟与经济将在 LiveMatchContext 接入后显示</small>
+            </div>
+            <div className="team-score team-score-away">
+              <small>队伍二</small>
+              <strong>{match.teamTwoName || "待确认"}</strong>
+              <span>状态待接入</span>
+            </div>
+          </section>
+
+          <section className="odds-snapshot" aria-labelledby="odds-heading">
+            <div>
+              <small>当前完整赔率组</small>
+              <h3 id="odds-heading">{match.latestOdds ? `${match.latestOdds.marketType} / ${match.latestOdds.period}` : "等待赔率"}</h3>
+            </div>
+            {match.latestOdds ? (
+              <div className="odds-outcomes">
+                {match.latestOdds.outcomes.map((outcome) => (
+                  <span key={outcome.outcomeKey}>
+                    <small>{outcome.side || outcome.outcomeKey}</small>
+                    <strong>{formatOdds(outcome.price)}</strong>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="missing-signal">未找到 as_of 之前的完整赔率组</span>
+            )}
+          </section>
+
+          <div className="signal-strip">
+            <span><Coins aria-hidden size={18} />赔率来源 RayBet</span>
+            {match.latestOdds ? <Freshness observedAt={match.latestOdds.observedAt} now={asOfTimestamp} /> : <span className="missing-signal">无完整赔率组</span>}
+            <span><Broadcast aria-hidden size={18} />签名流地址不通过公共 API 暴露</span>
+          </div>
+        </main>
+        <ReadinessPanel readiness={match.readiness} />
+      </div>
+    </div>
+  );
+}

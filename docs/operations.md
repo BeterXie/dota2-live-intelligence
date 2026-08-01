@@ -1,0 +1,39 @@
+# Operations
+
+## Current processes
+
+Only two developer processes exist in this slice:
+
+- `python -m app.main`: loopback FastAPI service on port 8000;
+- `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
+
+There is no collector, Vision, strategy, post-match worker, Python supervisor, worker heartbeat, or component-health endpoint yet. Do not create process controls in the API.
+
+`docker-compose.yml` currently defines only `postgres-integration` under the `integration` profile. It is a disposable PostgreSQL management connection for integration tests, not the existing runtime database and not a production deployment definition. API and frontend container images do not exist in this slice.
+
+## Startup
+
+1. Set `DATABASE_URL` to the existing PostgreSQL database.
+2. Run schema inventory.
+3. Run `alembic upgrade head` to record the independent DLI adoption revision after preflight succeeds.
+4. Run migration readiness verification.
+5. Start the API. The API repeats runtime preflight and fails before serving if readiness no longer holds.
+6. Start Vite for the current operator UI.
+
+The commands are listed in the repository [README](../README.md).
+
+## Fail-closed behavior
+
+Startup is blocked when the database is not PostgreSQL, is read-only, lacks required tables/columns or append-only triggers, is not at the DLI revision, lacks the legacy version table, or has another session actively holding write locks on the reused live tables.
+
+Inventory and readiness scripts emit one JSON document to standard output and return nonzero on failure. Treat that nonzero status as a deployment stop; do not bypass it with an Alembic stamp.
+
+## Recovery
+
+- If preflight reports schema incompatibility, stop and inspect its failed check codes. Do not mutate legacy tables speculatively.
+- If it reports an active writer, identify and intentionally stop the legacy writer before retrying.
+- If the API cannot connect, correct `DATABASE_URL`; do not add SQLite fallback.
+- If the UI cannot load matches, confirm the loopback API is running and inspect the API response. The UI does not contain a database URL or direct database access.
+- The current application has no collector or business write loop to restart. Process supervision for future workers belongs to Docker, systemd, or the deployment platform.
+
+Logs, screenshots, test reports, database dumps, signed stream URLs, cookies, tokens, and raw upstream payloads must not be committed. The current configuration contains no upstream credential or real-money wagering setting.

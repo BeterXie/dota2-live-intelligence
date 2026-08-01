@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from psycopg import sql
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine, make_url
+
+from app.api import create_app
+from app.infrastructure.database import build_engine, create_session_factory
+from app.infrastructure.database.repositories import (
+    HeroRepository,
+    MatchRepository,
+    OddsRepository,
+    TeamRepository,
+)
+from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
+from app.settings import require_database_url
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _database_statement(action: str, database_name: str) -> sql.Composed:
+    return sql.SQL(f"{action} {{}}").format(sql.Identifier(database_name))
+
+
+@pytest.fixture(scope="module")
+def postgres_database_url() -> Iterator[str]:
+    configured = os.environ.get("DATABASE_URL")
+    if not configured:
+        pytest.skip("DATABASE_URL is required for PostgreSQL integration tests")
+    base_url = make_url(require_database_url(configured))
+    database_name = f"dli_test_{uuid4().hex}"
+    admin_engine = create_engine(
+        base_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    with admin_engine.connect() as connection:
+        driver_connection = connection.connection.driver_connection
+        with driver_connection.cursor() as cursor:
+            cursor.execute(_database_statement("CREATE DATABASE", database_name))
+    test_url = base_url.set(database=database_name)
+    try:
+        yield test_url.render_as_string(hide_password=False)
+    finally:
+        with admin_engine.connect() as connection:
+            connection.execute(
+                text(
+                    """
+                    SELECT pg_terminate_backend(pid)
+                    FROM pg_stat_activity
+                    WHERE datname = :database_name AND pid <> pg_backend_pid()
+                    """
+                ),
+                {"database_name": database_name},
+            )
+            driver_connection = connection.connection.driver_connection
+            with driver_connection.cursor() as cursor:
+                cursor.execute(_database_statement("DROP DATABASE", database_name))
+        admin_engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def adopted_engine(postgres_database_url: str) -> Iterator[Engine]:
+    engine = build_engine(postgres_database_url)
+    _create_legacy_contract(engine)
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = postgres_database_url
+    try:
+        command.upgrade(Config(str(ROOT / "alembic.ini")), "head")
+        yield engine
+    finally:
+        if previous is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous
+        engine.dispose()
+
+
+def _create_legacy_contract(engine: Engine) -> None:
+    statements = (
+        """
+        CREATE FUNCTION live_text_timestamp_utc(value text)
+        RETURNS timestamptz AS $$
+            SELECT CASE
+                WHEN value IS NULL OR value = '' THEN NULL
+                WHEN value ~ '(Z|[+-][0-9]{2}:[0-9]{2})$' THEN value::timestamptz
+                ELSE value::timestamp AT TIME ZONE 'Asia/Shanghai'
+            END
+        $$ LANGUAGE SQL IMMUTABLE
+        """,
+        "CREATE TABLE alembic_version (version_num varchar(32) PRIMARY KEY)",
+        """
+        CREATE TABLE matches (
+            match_id bigint PRIMARY KEY,
+            radiant_team_id bigint,
+            dire_team_id bigint,
+            start_time bigint
+        )
+        """,
+        """
+        CREATE TABLE teams (
+            team_id bigint PRIMARY KEY,
+            name text,
+            tag text,
+            logo_url text
+        )
+        """,
+        """
+        CREATE TABLE heroes (
+            hero_id bigint PRIMARY KEY,
+            localized_name text,
+            primary_attr text,
+            attack_type text,
+            roles text
+        )
+        """,
+        """
+        CREATE TABLE raybet_matches (
+            raybet_match_id text PRIMARY KEY,
+            tournament text,
+            team_one text,
+            team_two text,
+            scheduled_at text,
+            best_of integer,
+            status text,
+            live_url text,
+            raw_json text NOT NULL,
+            updated_at text NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE odds_snapshots (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            raybet_match_id text NOT NULL,
+            odds_id text NOT NULL,
+            odds_group_id text,
+            received_at text NOT NULL,
+            price double precision NOT NULL,
+            status text,
+            market_type text NOT NULL,
+            period text NOT NULL,
+            side text,
+            line double precision,
+            outcome_key text NOT NULL,
+            supported smallint NOT NULL,
+            last_update text,
+            raw_json text NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE live_draft_mappings (
+            raybet_match_id text NOT NULL,
+            map_number integer NOT NULL,
+            version integer NOT NULL,
+            team_id bigint NOT NULL,
+            side text NOT NULL,
+            position integer NOT NULL,
+            hero_id bigint NOT NULL,
+            player_id bigint,
+            source text NOT NULL,
+            is_locked smallint NOT NULL,
+            created_by text NOT NULL,
+            created_at text NOT NULL,
+            PRIMARY KEY (raybet_match_id, map_number, version, side, position)
+        )
+        """,
+        """
+        CREATE TABLE live_game_snapshots (
+            snapshot_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            raybet_match_id text NOT NULL,
+            map_number integer NOT NULL,
+            game_time_seconds integer NOT NULL,
+            radiant_networth bigint NOT NULL,
+            dire_networth bigint NOT NULL,
+            networth_lead bigint NOT NULL,
+            radiant_kills integer,
+            dire_kills integer,
+            vision_confidence double precision NOT NULL,
+            screenshot_path text,
+            source text NOT NULL,
+            captured_at text NOT NULL,
+            created_by text,
+            created_at text NOT NULL
+        )
+        """,
+        """
+        CREATE FUNCTION reject_live_match_input_mutation()
+        RETURNS trigger AS $$
+        BEGIN
+            RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+        END;
+        $$ LANGUAGE plpgsql
+        """,
+        """
+        CREATE TRIGGER live_draft_mappings_append_only
+        BEFORE UPDATE OR DELETE ON live_draft_mappings
+        FOR EACH ROW EXECUTE FUNCTION reject_live_match_input_mutation()
+        """,
+        """
+        CREATE TRIGGER live_game_snapshots_append_only
+        BEFORE UPDATE OR DELETE ON live_game_snapshots
+        FOR EACH ROW EXECUTE FUNCTION reject_live_match_input_mutation()
+        """,
+    )
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:version)"),
+            {"version": "20260801_0020"},
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name, tag)
+                VALUES (1, 'Radiant', 'RAD')
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO heroes (
+                    hero_id, localized_name, primary_attr, attack_type, roles
+                ) VALUES (1, 'Anti-Mage', 'agi', 'Melee', 'Carry,Escape')
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO raybet_matches (
+                    raybet_match_id, tournament, team_one, team_two,
+                    scheduled_at, best_of, status, raw_json, updated_at
+                ) VALUES (
+                    'match-1', 'The International', 'Radiant', 'Dire',
+                    '2026-08-01T13:00:00Z', 3, '2', '{}',
+                    '2026-08-01T12:00:00Z'
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO odds_snapshots (
+                    raybet_match_id, odds_id, odds_group_id, received_at,
+                    price, status, market_type, period, side, outcome_key,
+                    supported, raw_json
+                ) VALUES (
+                    'match-1', :odds_id, 'winner-map-1',
+                    '2026-08-01T12:00:00Z', :price, 'open', 'winner',
+                    'map_1', :side, :side, 1, '{}'
+                )
+                """
+            ),
+            [
+                {"odds_id": "radiant", "price": 1.8, "side": "radiant"},
+                {"odds_id": "dire", "price": 2.1, "side": "dire"},
+            ],
+        )
+
+
+@pytest.mark.postgres
+def test_adoption_uses_independent_version_table_without_mutating_legacy(
+    adopted_engine: Engine,
+) -> None:
+    inspector = inspect(adopted_engine)
+    assert "dli_alembic_version" in inspector.get_table_names()
+
+    with adopted_engine.connect() as connection:
+        legacy_revision = connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+        dli_revision = connection.execute(
+            text("SELECT version_num FROM dli_alembic_version")
+        ).scalar_one()
+
+    assert legacy_revision == "20260801_0020"
+    assert dli_revision == DLI_REVISION
+    report = run_preflight(adopted_engine)
+    assert report.ready, report.to_dict()
+
+
+@pytest.mark.postgres
+def test_repositories_read_reused_match_team_hero_and_complete_odds(
+    adopted_engine: Engine,
+) -> None:
+    factory = create_session_factory(adopted_engine)
+    as_of = datetime(2026, 8, 1, 12, 1, tzinfo=UTC)
+
+    matches = MatchRepository(factory).list(
+        limit=20, offset=0, status="live", as_of=as_of
+    )
+    match_count = MatchRepository(factory).count(status="live", as_of=as_of)
+    teams = TeamRepository(factory).list()
+    heroes = HeroRepository(factory).list()
+    odds = OddsRepository(factory).latest_complete_groups(
+        ("match-1",), as_of=as_of
+    )
+
+    assert matches[0].raybet_match_id == "match-1"
+    assert matches[0].status == "2"
+    assert match_count == 1
+    assert teams[0].name == "Radiant"
+    assert heroes[0].localized_name == "Anti-Mage"
+    assert len(odds["match-1"].outcomes) == 2
+
+
+@pytest.mark.postgres
+def test_runtime_app_starts_after_preflight_and_reads_legacy_live_status(
+    adopted_engine: Engine,
+) -> None:
+    with TestClient(create_app()) as client:
+        response = client.get(
+            "/api/matches",
+            params={"status": "live", "as_of": "2026-08-01T12:01:00Z"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["status"] == "2"
+
+
+@pytest.mark.postgres
+def test_preflight_reports_a_missing_repository_column(
+    adopted_engine: Engine,
+) -> None:
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(text("ALTER TABLE heroes RENAME roles TO legacy_roles"))
+            report = run_preflight(connection)
+        finally:
+            transaction.rollback()
+
+    failed = {check.code: check for check in report.checks if check.status == "fail"}
+    assert failed["schema.columns.heroes"].details == {
+        "missing": ["roles"],
+        "incompatible": [],
+    }
+
+
+@pytest.mark.postgres
+def test_preflight_reports_a_missing_timestamp_parser(
+    adopted_engine: Engine,
+) -> None:
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(text("DROP FUNCTION live_text_timestamp_utc(text)"))
+            report = run_preflight(connection)
+        finally:
+            transaction.rollback()
+
+    failed_codes = {check.code for check in report.checks if check.status == "fail"}
+    assert "schema.function.live_text_timestamp_utc" in failed_codes

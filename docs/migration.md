@@ -1,0 +1,43 @@
+# Migration status
+
+This repository is the new independent `dota2-live-intelligence` project. The legacy `dota2-predictor` repository and its PostgreSQL data remain in place as historical implementation and rollback reference. This project is not a trimmed copy of the legacy runtime.
+
+## Implemented first slice
+
+- Python 3.11 project and React/TypeScript/Vite application skeletons;
+- PostgreSQL-only `DATABASE_URL` validation and engine/session boundaries;
+- schema inventory and fail-closed adoption/runtime preflight;
+- isolated `dli_alembic_version` history at `0001_adopt_existing_postgres`;
+- narrow repositories for matches, teams, heroes, and odds;
+- causal, paginated `GET /api/matches` with complete-odds freshness/readiness;
+- minimal operator UI for the live-match list and detail placeholder;
+- backend lint/type/unit/PostgreSQL CI, frontend test/build CI, and secret scanning.
+
+This slice reads adopted business data. It does not replace existing collectors or make the new project the sole database writer.
+
+## Not implemented
+
+- RayBet match and odds collectors;
+- process-local stream resolution;
+- match/map detail APIs;
+- manual draft and game-state correction workflows;
+- Vision capture and observations;
+- full `LiveMatchContextBuilder`;
+- R.O.S.H. analysis;
+- strategy rules, recommendations, and persistence;
+- post-match ingestion and evaluation;
+- replay and health UI;
+- production container images and worker supervision;
+- legacy cutover or freeze.
+
+No real-money betting endpoint, shadow-order engine, settlement engine, browser extension, offline training platform, event-intelligence platform, email notification system, or governance workflow has been migrated.
+
+## Database compatibility
+
+Normal runtime authority remains the existing PostgreSQL database. The legacy `alembic_version` is required and unchanged. Revision 0001 checks adoption compatibility and records the separate DLI revision; it does not copy the legacy history, delete legacy objects, or rewrite historical rows.
+
+See [database adoption](database.md) for the exact current preflight contract.
+
+## Next direct action
+
+Continue migration stage 2 by implementing the RayBet match collector against the existing `raybet_matches` contract, with idempotent writes, per-match error isolation, safe logs, `--once` support, and focused PostgreSQL integration coverage. Then add the odds collector and process-local stream resolver before expanding the UI beyond its current shell.

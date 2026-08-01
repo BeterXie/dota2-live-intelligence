@@ -1,0 +1,24 @@
+name: dota2-live-intelligence
+
+services:
+  postgres-integration:
+    image: postgres:16-alpine
+    profiles:
+      - integration
+    environment:
+      POSTGRES_DB: dli_test
+      POSTGRES_USER: dli_test
+      POSTGRES_PASSWORD: dli_test
+    ports:
+      - "${DLI_TEST_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - -U
+        - dli_test
+        - -d
+        - dli_test
+      interval: 2s
+      timeout: 3s
+      retries: 15

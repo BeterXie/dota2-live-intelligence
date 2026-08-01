@@ -1,0 +1,24 @@
+# Current causal-read boundary
+
+The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. There is no draft, dynamic game state, Vision, R.O.S.H., stream, or strategy context builder yet.
+
+The current match-list application service establishes the first causal boundary:
+
+1. `GET /api/matches` accepts an optional timezone-aware `as_of` timestamp; omitting it captures the current UTC time once for the request.
+2. Match rows must have `updated_at <= as_of`.
+3. Odds rows must have `received_at <= as_of`.
+4. Odds enter the response only as a supported, complete outcome group with at least two distinct outcomes and valid prices.
+5. The newest qualifying odds group is selected independently for each returned match.
+6. Odds older than 120 seconds at `as_of` remain visible but are marked `stale` and add the `odds.stale` blocker.
+7. Missing complete odds add `odds.complete_group_missing`; missing core match fields add `match.core_fields_missing`.
+
+The response includes the effective `as_of`, RayBet source labels, the odds observation time, computed freshness, and blockers. This makes the minimal list replayable at a stated boundary without claiming that the full strategy context is ready.
+
+Current exclusions are intentional:
+
+- no request to RayBet or another external service occurs while building the list;
+- no incomplete odds group is converted into an implied probability;
+- no draft, player, side, stream, or Vision value is inferred;
+- no strategy evaluation is triggered by the API read.
+
+When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.

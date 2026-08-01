@@ -1,0 +1,6 @@
+from app.infrastructure.database.repositories.heroes import HeroRepository
+from app.infrastructure.database.repositories.matches import MatchRepository
+from app.infrastructure.database.repositories.odds import OddsRepository
+from app.infrastructure.database.repositories.teams import TeamRepository
+
+__all__ = ["HeroRepository", "MatchRepository", "OddsRepository", "TeamRepository"]

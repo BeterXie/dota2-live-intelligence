@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  backend-quality:
+    name: Backend lint, type, and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
+          python -m pip install -e '.[dev]'
+          if ($LASTEXITCODE -ne 0) { throw "backend dependency installation failed with exit code $LASTEXITCODE" }
+      - name: Lint Python
+        run: |
+          python -m ruff check app migrations scripts tests
+          if ($LASTEXITCODE -ne 0) { throw "ruff failed with exit code $LASTEXITCODE" }
+      - name: Type-check Python
+        run: |
+          python -m mypy app scripts
+          if ($LASTEXITCODE -ne 0) { throw "mypy failed with exit code $LASTEXITCODE" }
+      - name: Run backend tests without PostgreSQL integration
+        run: |
+          python -m pytest -q -m 'not postgres'
+          if ($LASTEXITCODE -ne 0) { throw "backend tests failed with exit code $LASTEXITCODE" }
+
+  postgres-integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: dli_ci
+          POSTGRES_USER: dli_ci
+          POSTGRES_PASSWORD: dli_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dli_ci -d dli_ci"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://dli_ci:dli_ci@localhost:5432/dli_ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
+          python -m pip install -e '.[dev]'
+          if ($LASTEXITCODE -ne 0) { throw "backend dependency installation failed with exit code $LASTEXITCODE" }
+      - name: Run PostgreSQL integration tests
+        run: |
+          python -m pytest -q -m postgres
+          if ($LASTEXITCODE -ne 0) { throw "PostgreSQL integration tests failed with exit code $LASTEXITCODE" }
+
+  frontend:
+    name: Frontend tests and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+      - name: Run frontend tests
+        run: |
+          npm test -- --run
+          if ($LASTEXITCODE -ne 0) { throw "frontend tests failed with exit code $LASTEXITCODE" }
+      - name: Build frontend
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed with exit code $LASTEXITCODE" }
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"

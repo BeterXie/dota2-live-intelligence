@@ -1,0 +1,147 @@
+# Dota 2 Live Intelligence
+
+`dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
+
+The current implementation is the first migration slice: PostgreSQL-only configuration, isolated Alembic adoption, schema inventory and fail-closed preflight, narrow read repositories, `GET /api/matches`, and a minimal React live-match list. Collectors and the rest of the live decision pipeline are not implemented yet.
+
+## Runtime authority and safety
+
+- `DATABASE_URL` is the only runtime database authority and must use `postgresql+psycopg`.
+- The project reuses the existing PostgreSQL database; it does not copy historical data or provide SQLite fallback.
+- New migrations use `dli_alembic_version`. The legacy `alembic_version` table is required and is never updated, deleted, or replaced by this project.
+- Revision `0001_adopt_existing_postgres` validates the adopted schema and records only the independent DLI revision. It does not copy legacy migration history or rewrite legacy business tables.
+- The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
+
+See [database details](docs/database.md) before pointing the project at a reused database.
+
+## Prerequisites
+
+- PowerShell Core 7
+- Python 3.11 or newer
+- Node.js 20 or newer and npm (CI uses Node.js 24)
+- Access to the existing PostgreSQL database
+
+The application reads the process environment directly; it does not automatically load `.env` files. `.env.template` is a sanitized reference only.
+
+## Backend setup
+
+Run these commands from the repository root in PowerShell 7:
+
+```powershell
+python -m venv .venv
+if ($LASTEXITCODE -ne 0) { throw "venv creation failed with exit code $LASTEXITCODE" }
+
+$python = Join-Path (Get-Location) '.venv\Scripts\python.exe'
+& $python -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
+
+& $python -m pip install -e '.[dev]'
+if ($LASTEXITCODE -ne 0) { throw "backend dependency installation failed with exit code $LASTEXITCODE" }
+
+$env:DATABASE_URL = 'postgresql+psycopg://dota2:dota2_local@localhost:5432/dota2_predictor'
+```
+
+Inspect the existing schema, adopt it with the isolated migration, and verify runtime readiness:
+
+```powershell
+& $python -m scripts.inspect_existing_schema
+if ($LASTEXITCODE -ne 0) { throw "schema inventory failed with exit code $LASTEXITCODE" }
+
+& $python -m alembic upgrade head
+if ($LASTEXITCODE -ne 0) { throw "Alembic upgrade failed with exit code $LASTEXITCODE" }
+
+& $python -m scripts.verify_migration_readiness
+if ($LASTEXITCODE -ne 0) { throw "schema preflight failed with exit code $LASTEXITCODE" }
+```
+
+Start the loopback-only development API:
+
+```powershell
+& $python -m app.main
+if ($LASTEXITCODE -ne 0) { throw "API exited with code $LASTEXITCODE" }
+```
+
+The implemented endpoint is:
+
+```text
+GET /api/matches?status=live&limit=50&offset=0&as_of=<UTC timestamp>
+```
+
+It returns paginated RayBet match summaries, the latest complete odds group available at `as_of`, source/freshness metadata, and readiness blockers.
+
+## Frontend setup
+
+Keep the API running, then use a second PowerShell 7 session from the repository root:
+
+```powershell
+$frontend = Join-Path (Get-Location) 'frontend'
+Push-Location -LiteralPath $frontend
+npm ci
+if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+
+npm run dev
+if ($LASTEXITCODE -ne 0) { throw "frontend development server exited with code $LASTEXITCODE" }
+```
+
+Vite serves the UI at `http://127.0.0.1:5173` and proxies `/api` to the loopback API on port 8000.
+
+## Verification
+
+Backend:
+
+```powershell
+& $python -m ruff check app migrations scripts tests
+if ($LASTEXITCODE -ne 0) { throw "ruff failed with exit code $LASTEXITCODE" }
+
+& $python -m mypy app scripts
+if ($LASTEXITCODE -ne 0) { throw "mypy failed with exit code $LASTEXITCODE" }
+
+& $python -m pytest -q -m 'not postgres'
+if ($LASTEXITCODE -ne 0) { throw "backend tests failed with exit code $LASTEXITCODE" }
+```
+
+The `postgres-integration` Compose profile provides only a disposable PostgreSQL management connection for integration tests; it is not a replacement runtime database:
+
+```powershell
+docker compose --profile integration up -d postgres-integration
+if ($LASTEXITCODE -ne 0) { throw "integration PostgreSQL startup failed with exit code $LASTEXITCODE" }
+
+$env:DATABASE_URL = 'postgresql+psycopg://dli_test:dli_test@localhost:55432/dli_test'
+& $python -m pytest -q -m postgres
+if ($LASTEXITCODE -ne 0) { throw "PostgreSQL integration tests failed with exit code $LASTEXITCODE" }
+
+docker compose --profile integration down
+if ($LASTEXITCODE -ne 0) { throw "integration PostgreSQL shutdown failed with exit code $LASTEXITCODE" }
+```
+
+Frontend:
+
+```powershell
+$frontend = Join-Path (Get-Location) 'frontend'
+Push-Location -LiteralPath $frontend
+npm test -- --run
+if ($LASTEXITCODE -ne 0) { throw "frontend tests failed with exit code $LASTEXITCODE" }
+
+npm run build
+if ($LASTEXITCODE -ne 0) { throw "frontend build failed with exit code $LASTEXITCODE" }
+```
+
+GitHub Actions runs the same backend quality checks, PostgreSQL integration tests, frontend tests/build, and a Gitleaks secret scan.
+
+## Current limitations
+
+- There is no RayBet collector, odds collector, stream resolver, Vision worker, strategy worker, or post-match worker.
+- The only HTTP business route is the read-only match list. Match detail, manual draft/state input, R.O.S.H., strategy, replay, and component-health routes are absent.
+- The React UI is limited to the live-match list and a non-interactive detail shell.
+- The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
+- `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
+
+The next direct migration step is the stage 2 RayBet match collector, followed by the odds collector and process-local stream resolver.
+
+## Documentation
+
+- [Database adoption and authority](docs/database.md)
+- [Current causal-read boundary](docs/live-context.md)
+- [Strategy status and constraints](docs/strategy.md)
+- [Operations](docs/operations.md)
+- [Migration status](docs/migration.md)
