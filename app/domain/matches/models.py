@@ -45,3 +45,13 @@ class RayBetMatchObservation:
             value = getattr(self, field_name)
             if value is not None and value.utcoffset() is None:
                 raise ValueError(f"{field_name} must be timezone-aware")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredMatchDetail:
+    match: MatchSummary
+    current_map: int | None
+
+    def __post_init__(self) -> None:
+        if self.current_map is not None and self.current_map <= 0:
+            raise ValueError("current_map must be positive")

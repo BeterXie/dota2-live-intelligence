@@ -14,13 +14,13 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - backend lint/type/unit/PostgreSQL CI, frontend test/build CI, and secret scanning.
 - standalone RayBet Match Collector with paginated match-type discovery, strict head-to-head normalization, safe evidence, idempotent causal upsert, `--once`, explicit polling, and bounded request backoff;
 - standalone live Odds Collector with per-match isolation, supported complete-group validation, source/receipt times, atomic idempotent writes, `--once`, and explicit live polling.
+- process-local RayBet stream resolution with strict URL validation, short TTL caching, per-match backoff, safe append-only availability observations, and no public capability serialization;
+- causal match/map detail APIs and a React workspace that switches maps while showing map-specific complete odds and stream readiness.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- process-local stream resolution;
-- match/map detail APIs;
 - manual draft and game-state correction workflows;
 - Vision capture and observations;
 - full `LiveMatchContextBuilder`;
@@ -41,4 +41,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Continue migration stage 2 with the process-local stream resolver. Signed or short-lived URLs must remain memory-only, while PostgreSQL stores only safe availability metadata. Then add match detail/data-state APIs before expanding the UI beyond its current shell.
+Begin migration phase 3 with append-only manual draft versions, lock validation, and manual game-state corrections. Then add accepted Vision observations and the first causal `LiveMatchContextBuilder`.

@@ -9,7 +9,7 @@ Four independent developer processes are available in this slice:
 - `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
 - `python -m workers.odds_collector`: complete live-odds group collection and persistence.
 
-There is no stream resolver, Vision, strategy, post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint yet. Do not create process controls in the API.
+The stream resolver is an internal instance-level capability for the future Vision process, not another service and not an API endpoint. There is no Vision, strategy, post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint yet. Do not create process controls in the API.
 
 `docker-compose.yml` currently defines only `postgres-integration` under the `integration` profile. It is a disposable PostgreSQL management connection for integration tests, not the existing runtime database and not a production deployment definition. API and frontend container images do not exist in this slice.
 
@@ -32,6 +32,8 @@ Startup is blocked when the database is not PostgreSQL, is read-only, lacks requ
 Inventory and readiness scripts emit one JSON document to standard output and return nonzero on failure. Treat that nonzero status as a deployment stop; do not bypass it with an Alembic stamp.
 
 Both collectors support `--once`, explicit intervals, request timeouts, page/match limits, and bounded backoff. Defaults are documented in `.env.template`. The Match Collector fetches match metadata only; the Odds Collector selects live match IDs from PostgreSQL, fetches odds independently per match, and never triggers strategy.
+
+The process-local resolver uses a short TTL and per-match backoff. It validates HTTPS scheme, host allowlist, port, path, userinfo, and fragments before returning a capability to an internal caller. Only the resulting safe availability status is appended to PostgreSQL.
 
 ## Recovery
 

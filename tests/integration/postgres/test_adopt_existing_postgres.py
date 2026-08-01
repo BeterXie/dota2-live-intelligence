@@ -14,15 +14,18 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import DBAPIError
 
 from app.api import create_app
 from app.domain.matches import RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
+from app.domain.streams import StreamStatus
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     HeroRepository,
     MatchRepository,
     OddsRepository,
+    StreamRepository,
     TeamRepository,
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
@@ -466,6 +469,49 @@ def test_odds_collector_writes_complete_group_idempotently_with_safe_evidence(
 
 
 @pytest.mark.postgres
+def test_stream_status_is_append_only_and_contains_no_capability(
+    adopted_engine: Engine,
+) -> None:
+    repository = StreamRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 12, 3, tzinfo=UTC)
+    status = StreamStatus(
+        raybet_match_id="match-1",
+        available=True,
+        source="raybet",
+        observed_at=observed_at,
+    )
+
+    assert repository.record(status)
+    assert not repository.record(status)
+    assert repository.latest(
+        "match-1", as_of=observed_at
+    ) == status
+
+    inspector = inspect(adopted_engine)
+    columns = {
+        str(column["name"])
+        for column in inspector.get_columns("stream_observations_v2")
+    }
+    assert not columns.intersection({"url", "live_url", "stream_url"})
+
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE stream_observations_v2
+                        SET available = 0
+                        WHERE raybet_match_id = 'match-1'
+                        """
+                    )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
 def test_runtime_app_starts_after_preflight_and_reads_legacy_live_status(
     adopted_engine: Engine,
 ) -> None:
@@ -477,6 +523,42 @@ def test_runtime_app_starts_after_preflight_and_reads_legacy_live_status(
 
     assert response.status_code == 200
     assert response.json()["items"][0]["status"] == "2"
+
+
+@pytest.mark.postgres
+def test_match_map_detail_reads_causal_odds_and_safe_stream_status(
+    adopted_engine: Engine,
+) -> None:
+    observed_at = datetime(2026, 8, 1, 12, 4, tzinfo=UTC)
+    StreamRepository(create_session_factory(adopted_engine)).record(
+        StreamStatus("match-1", True, "raybet", observed_at)
+    )
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE raybet_matches
+                SET raw_json = '{"current_map": 1}'
+                WHERE raybet_match_id = 'match-1'
+                """
+            )
+        )
+
+    with TestClient(create_app()) as client:
+        response = client.get(
+            "/api/matches/match-1/maps/1",
+            params={"as_of": "2026-08-01T12:04:00Z"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current_map"] == 1
+    assert payload["selected_map"] == 1
+    assert payload["match"]["latest_odds"]["period"] == "map_1"
+    assert payload["stream_status"]["available"] is True
+    assert payload["readiness"]["stream"] == "ready"
+    assert "live_url" not in response.text
+    assert "m3u8" not in response.text
 
 
 @pytest.mark.postgres

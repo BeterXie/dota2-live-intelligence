@@ -1,6 +1,6 @@
 import { Badge } from "@fluentui/react-components";
 import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
-import type { LiveMatchSummary } from "../domain/matches";
+import type { MatchDetail } from "../domain/matches";
 import { Freshness } from "./Freshness";
 import { ReadinessPanel } from "./ReadinessPanel";
 
@@ -8,8 +8,15 @@ function formatOdds(value: number): string {
   return value.toFixed(2);
 }
 
-export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asOf: string }) {
-  const asOfTimestamp = Date.parse(asOf);
+export function MatchDetailShell({
+  detail,
+  onSelectMap,
+}: {
+  detail: MatchDetail;
+  onSelectMap: (mapNumber: number) => void;
+}) {
+  const match = detail.match;
+  const asOfTimestamp = Date.parse(detail.asOf);
   return (
     <div className="match-detail-shell">
       <header className="match-detail-header">
@@ -22,7 +29,7 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
           <p>
             {match.bestOf ? `BO${match.bestOf}` : "BO 未知"}
             <span aria-hidden> / </span>
-            地图待确认
+            {detail.selectedMap ? `地图 ${detail.selectedMap}` : "地图待确认"}
             <span aria-hidden> / </span>
             比赛 ID {match.matchId}
           </p>
@@ -40,7 +47,18 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
               <small>所选比赛与地图</small>
               <h2>实时比赛工作区</h2>
             </span>
-            <span className="map-chip">待确认地图</span>
+            <span className="map-tabs" aria-label="地图选择">
+              {detail.maps.map((mapNumber) => (
+                <button
+                  className={mapNumber === detail.selectedMap ? "map-chip active" : "map-chip"}
+                  key={mapNumber}
+                  onClick={() => onSelectMap(mapNumber)}
+                  type="button"
+                >
+                  地图 {mapNumber}
+                </button>
+              ))}
+            </span>
           </div>
 
           <section className="score-shell" aria-label="比赛状态占位">
@@ -83,10 +101,16 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
           <div className="signal-strip">
             <span><Coins aria-hidden size={18} />赔率来源 RayBet</span>
             {match.latestOdds ? <Freshness observedAt={match.latestOdds.observedAt} now={asOfTimestamp} /> : <span className="missing-signal">无完整赔率组</span>}
-            <span><Broadcast aria-hidden size={18} />签名流地址不通过公共 API 暴露</span>
+            <span>
+              <Broadcast aria-hidden size={18} />
+              {detail.streamStatus?.available ? "直播流可用" : "直播流未就绪"}
+            </span>
+            {detail.streamStatus ? (
+              <Freshness observedAt={detail.streamStatus.observedAt} now={asOfTimestamp} />
+            ) : null}
           </div>
         </main>
-        <ReadinessPanel readiness={match.readiness} />
+        <ReadinessPanel readiness={detail.readiness} />
       </div>
     </div>
   );

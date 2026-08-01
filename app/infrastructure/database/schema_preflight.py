@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from sqlalchemy import (
     BigInteger,
+    DateTime,
     Float,
     Integer,
     SmallInteger,
@@ -17,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0001_adopt_existing_postgres"
+DLI_REVISION = "0002_stream_observations_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -95,9 +96,24 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
     },
 }
 
+RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
+    "stream_observations_v2": {
+        "observation_id": BigInteger,
+        "raybet_match_id": Text,
+        "available": SmallInteger,
+        "source": Text,
+        "error_code": Text,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+}
+
 APPEND_ONLY_TRIGGERS = {
     "live_draft_mappings": "live_draft_mappings_append_only",
     "live_game_snapshots": "live_game_snapshots_append_only",
+}
+RUNTIME_APPEND_ONLY_TRIGGERS = {
+    "stream_observations_v2": "stream_observations_v2_append_only",
 }
 REQUIRED_UNIQUE_CONSTRAINTS = {
     "odds_snapshots": frozenset(
@@ -307,6 +323,43 @@ def run_preflight(
                 )
             )
 
+        if require_dli_revision:
+            for table_name, required_columns in RUNTIME_REQUIRED_COLUMNS.items():
+                exists = table_name in table_names
+                checks.append(
+                    _check(
+                        f"schema.table.{table_name}",
+                        exists,
+                        f"required DLI table {table_name} exists",
+                        {},
+                    )
+                )
+                if not exists:
+                    continue
+                reflected = {
+                    str(column["name"]): column["type"]
+                    for column in inspector.get_columns(
+                        table_name, schema="public"
+                    )
+                }
+                missing = sorted(set(required_columns) - set(reflected))
+                incompatible = sorted(
+                    column_name
+                    for column_name, expected_type in required_columns.items()
+                    if column_name in reflected
+                    and not _compatible_type(
+                        reflected[column_name], expected_type
+                    )
+                )
+                checks.append(
+                    _check(
+                        f"schema.columns.{table_name}",
+                        not missing and not incompatible,
+                        f"required columns for {table_name} are compatible",
+                        {"missing": missing, "incompatible": incompatible},
+                    )
+                )
+
         for table_name, required_unique_columns in (
             REQUIRED_UNIQUE_CONSTRAINTS.items()
         ):
@@ -376,6 +429,18 @@ def run_preflight(
                     {"required_trigger": trigger_name},
                 )
             )
+        if require_dli_revision:
+            for table_name, trigger_name in (
+                RUNTIME_APPEND_ONLY_TRIGGERS.items()
+            ):
+                checks.append(
+                    _check(
+                        f"schema.append_only.{table_name}",
+                        trigger_name in triggers.get(table_name, set()),
+                        f"append-only trigger for {table_name} is installed",
+                        {"required_trigger": trigger_name},
+                    )
+                )
 
         conflicting_writers = tuple(_active_writer_applications(connection))
         checks.append(
@@ -456,7 +521,9 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
             WHERE namespace.nspname = 'public'
               AND NOT trigger.tgisinternal
               AND relation.relname IN (
-                  'live_draft_mappings', 'live_game_snapshots'
+                  'live_draft_mappings',
+                  'live_game_snapshots',
+                  'stream_observations_v2'
               )
             """
         )

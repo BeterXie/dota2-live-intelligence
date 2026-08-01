@@ -8,7 +8,11 @@ from sqlalchemy.engine import Engine
 
 from app.api.routers.matches import router as matches_router
 from app.infrastructure.database import build_engine, create_session_factory
-from app.infrastructure.database.repositories import MatchRepository, OddsRepository
+from app.infrastructure.database.repositories import (
+    MatchRepository,
+    OddsRepository,
+    StreamRepository,
+)
 from app.infrastructure.database.schema_preflight import assert_runtime_schema
 from app.services.matches import MatchService
 
@@ -23,7 +27,9 @@ def create_app(match_service: MatchService | None = None) -> FastAPI:
             factory = create_session_factory(database_engine)
             app.state.database_engine = database_engine
             app.state.match_service = MatchService(
-                MatchRepository(factory), OddsRepository(factory)
+                MatchRepository(factory),
+                OddsRepository(factory),
+                StreamRepository(factory),
             )
         yield
         if database_engine is not None:

@@ -1,5 +1,7 @@
 import type {
   InputReadiness,
+  MatchDetail,
+  MatchDetailReadiness,
   LiveMatchesPage,
   LiveMatchSummary,
   MatchOddsGroup,
@@ -149,6 +151,15 @@ function parseReadiness(value: unknown): MatchReadiness {
   };
 }
 
+function parseDetailReadiness(value: unknown): MatchDetailReadiness {
+  const readiness = parseReadiness(value);
+  if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:readiness");
+  return {
+    ...readiness,
+    stream: parseReadinessValue(value.stream),
+  };
+}
+
 function parseMatch(value: unknown): LiveMatchSummary {
   if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:items");
 
@@ -184,6 +195,38 @@ function parsePage(value: unknown): LiveMatchesPage {
   };
 }
 
+function parseMatchDetail(value: unknown): MatchDetail {
+  if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:detail");
+  if (!Array.isArray(value.maps) || !value.maps.every((item) => (
+    typeof item === "number" && Number.isInteger(item) && item > 0
+  ))) {
+    throw new Error("API_RESPONSE_INVALID:maps");
+  }
+  const streamStatus = value.stream_status;
+  let parsedStreamStatus = null;
+  if (streamStatus !== null) {
+    if (!isRecord(streamStatus) || typeof streamStatus.available !== "boolean") {
+      throw new Error("API_RESPONSE_INVALID:stream_status");
+    }
+    parsedStreamStatus = {
+      available: streamStatus.available,
+      source: parseSource(streamStatus.source),
+      observedAt: requiredDateTime(streamStatus, "observed_at"),
+      freshnessSeconds: requiredInteger(streamStatus, "freshness_seconds"),
+      errorCode: optionalString(streamStatus, "error_code"),
+    };
+  }
+  return {
+    match: parseMatch(value.match),
+    currentMap: optionalInteger(value, "current_map"),
+    selectedMap: optionalInteger(value, "selected_map"),
+    maps: value.maps,
+    streamStatus: parsedStreamStatus,
+    readiness: parseDetailReadiness(value.readiness),
+    asOf: requiredDateTime(value, "as_of"),
+  };
+}
+
 export async function fetchLiveMatches(signal?: AbortSignal): Promise<LiveMatchesPage> {
   const response = await fetch(LIVE_MATCHES_URL, {
     headers: { Accept: "application/json" },
@@ -194,4 +237,24 @@ export async function fetchLiveMatches(signal?: AbortSignal): Promise<LiveMatche
   }
 
   return parsePage(await response.json());
+}
+
+export async function fetchMatchDetail(
+  matchId: string,
+  mapNumber: number | null,
+  asOf: string,
+  signal?: AbortSignal,
+): Promise<MatchDetail> {
+  const matchPath = encodeURIComponent(matchId);
+  const path = mapNumber === null
+    ? `/api/matches/${matchPath}`
+    : `/api/matches/${matchPath}/maps/${mapNumber}`;
+  const response = await fetch(`${path}?as_of=${encodeURIComponent(asOf)}`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`API_REQUEST_FAILED:${response.status}`);
+  }
+  return parseMatchDetail(await response.json());
 }

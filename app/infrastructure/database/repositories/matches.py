@@ -7,7 +7,11 @@ from typing import Any, cast
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from app.domain.matches import MatchSummary, RayBetMatchObservation
+from app.domain.matches import (
+    MatchSummary,
+    RayBetMatchObservation,
+    StoredMatchDetail,
+)
 from app.infrastructure.database.repositories._mapping import (
     optional_utc_datetime,
     utc_datetime,
@@ -229,3 +233,56 @@ class MatchRepository:
                     statement, {"as_of": as_of, "limit": limit}
                 ).scalars()
             )
+
+    def get_detail(
+        self, match_id: str, *, as_of: datetime
+    ) -> StoredMatchDetail | None:
+        if as_of.utcoffset() is None:
+            raise ValueError("as_of must be timezone-aware")
+        statement = text(
+            """
+            SELECT
+                raybet_match_id,
+                tournament,
+                team_one,
+                team_two,
+                live_text_timestamp_utc(scheduled_at) AS scheduled_at,
+                best_of,
+                status,
+                raw_json,
+                live_text_timestamp_utc(updated_at) AS updated_at
+            FROM raybet_matches
+            WHERE raybet_match_id = :match_id
+              AND live_text_timestamp_utc(updated_at) <= :as_of
+            """
+        )
+        with self._session_factory() as session:
+            row = session.execute(
+                statement, {"match_id": match_id, "as_of": as_of}
+            ).mappings().one_or_none()
+        if row is None:
+            return None
+        current_map = None
+        try:
+            metadata = json.loads(str(row["raw_json"] or "{}"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            metadata = {}
+        if isinstance(metadata, dict):
+            value = metadata.get("current_map")
+            if type(value) is int and 1 <= value <= 10:
+                current_map = value
+        return StoredMatchDetail(
+            match=MatchSummary(
+                raybet_match_id=str(row["raybet_match_id"]),
+                tournament=row["tournament"],
+                team_one=row["team_one"],
+                team_two=row["team_two"],
+                scheduled_at=optional_utc_datetime(
+                    row["scheduled_at"], column="scheduled_at"
+                ),
+                best_of=row["best_of"],
+                status=row["status"],
+                updated_at=utc_datetime(row["updated_at"], column="updated_at"),
+            ),
+            current_map=current_map,
+        )

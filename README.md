@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation includes the first migration slice plus standalone RayBet match and live-odds collectors. Collectors normalize and persist observations before any downstream evaluation; no strategy or order path is invoked.
+The current implementation completes the stage 2 code slice: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map detail APIs, and a React workspace that switches matches and maps. No strategy or order path is invoked.
 
 ## Runtime authority and safety
 
@@ -65,9 +65,11 @@ The implemented endpoint is:
 
 ```text
 GET /api/matches?status=live&limit=50&offset=0&as_of=<UTC timestamp>
+GET /api/matches/{match_id}?as_of=<UTC timestamp>
+GET /api/matches/{match_id}/maps/{map_number}?as_of=<UTC timestamp>
 ```
 
-It returns paginated RayBet match summaries, the latest complete odds group available at `as_of`, source/freshness metadata, and readiness blockers.
+These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
 
 ## RayBet collectors
 
@@ -93,7 +95,9 @@ if ($LASTEXITCODE -ne 0) { throw "Odds Collector exited with code $LASTEXITCODE"
 
 The Match Collector reads RayBet match types 3, 1, and 2. The Odds Collector reads only matches already stored with a live status, so pre-match transport is not presented as live odds. Both workers run database preflight before collection, isolate request/match failures, use bounded in-memory backoff, and emit JSON logs without payloads or credentials.
 
-The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never collected or persisted.
+The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never persisted or logged.
+
+`StreamResolver` refreshes an allowlisted HTTPS HLS capability from the RayBet odds response and keeps it only in its instance cache for a short TTL. The append-only `stream_observations_v2` table records availability, source, observation time, and a stable error code without any URL field. It is an internal capability for the future Vision worker, not a public route.
 
 ## Frontend setup
 
@@ -156,13 +160,13 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- There is no stream resolver, Vision worker, strategy worker, or post-match worker.
-- The only HTTP business route is the read-only match list. Match detail, manual draft/state input, R.O.S.H., strategy, replay, and component-health routes are absent.
-- The React UI is limited to the live-match list and a non-interactive detail shell.
+- There is no Vision worker, strategy worker, or post-match worker.
+- Manual draft/state input, R.O.S.H., strategy, replay, and component-health routes are absent.
+- The React UI supports live-match and map switching with odds/stream readiness, but dynamic game state remains a placeholder until phase 3.
 - The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
-The next direct migration step is the stage 2 process-local stream resolver, followed by the match-detail API and UI data-state expansion.
+The next direct migration step is phase 3 manual draft/version locking and game-state correction, followed by Vision observations and the first `LiveMatchContextBuilder`.
 
 ## Documentation
 

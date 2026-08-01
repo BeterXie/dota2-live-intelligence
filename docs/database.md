@@ -13,12 +13,12 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0001_adopt_existing_postgres
+0002_stream_observations_v2
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
 
-The migration currently creates no V2 business table. Strategy recommendations, evaluations, R.O.S.H. analyses, Vision V2 observations, and worker-health V2 tables remain future work.
+Revision 0002 creates the DLI-owned append-only `stream_observations_v2` table and its match/time index. It stores only safe availability observations; it has no URL, query, token, cookie, or payload column. Strategy recommendations, evaluations, R.O.S.H. analyses, Vision V2 observations, and worker-health V2 tables remain future work.
 
 ## Required adopted schema
 
@@ -33,6 +33,7 @@ The preflight requires compatible columns in these existing tables:
 | `odds_snapshots` | `id`, `raybet_match_id`, `odds_id`, `odds_group_id`, `received_at`, `price`, `status`, `market_type`, `period`, `side`, `line`, `outcome_key`, `supported`, `last_update`, `raw_json` |
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
 | `live_game_snapshots` | `snapshot_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `source`, `captured_at` |
+| `stream_observations_v2` | `observation_id`, `raybet_match_id`, `available`, `source`, `error_code`, `observed_at`, `created_at` |
 
 The check also requires:
 
@@ -43,9 +44,10 @@ The check also requires:
 - the existing `public.live_text_timestamp_utc(value text)` compatibility function used to read legacy text timestamps as UTC-aware values;
 - `live_draft_mappings_append_only` on `live_draft_mappings`;
 - `live_game_snapshots_append_only` on `live_game_snapshots`;
+- `stream_observations_v2_append_only` on `stream_observations_v2`;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0001_adopt_existing_postgres` for runtime readiness.
+- `dli_alembic_version` at `0002_stream_observations_v2` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -53,6 +55,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 
 - `MatchRepository` reads `raybet_matches` with bounded pagination, an explicit `as_of` cutoff, and a `live` compatibility filter that accepts the legacy RayBet status `2` without exposing that transport detail to the UI.
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
+- `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
@@ -64,7 +67,7 @@ The legacy definitions and write paths were checked in the old migration, `live_
 
 For rows touched by the new Match Collector, `raw_json` is deliberately replaced by a versioned minimal document containing match identity, schedule, BO/status, current map when explicit, and the exact two-team order. It is not a full upstream payload. Existing `live_url` values are not updated on conflict, while new rows use `NULL`; stream capability ownership remains outside these collectors. The Odds Collector likewise stores only odds/group IDs and normalized source time as row evidence.
 
-Do not run the legacy and DLI Match/Odds writers concurrently. Consumers that require fields outside the minimal documents must remain on the legacy writer until migrated to a narrow repository or the future process-local stream resolver.
+Do not run the legacy and DLI Match/Odds writers concurrently. Consumers that require fields outside the minimal documents must migrate to a narrow repository. The process-local resolver independently refreshes capabilities and never reads `raybet_matches.live_url` as authority.
 
 The application never exposes a database connection to route or frontend code. SQL uses bound parameters or SQLAlchemy expressions.
 
