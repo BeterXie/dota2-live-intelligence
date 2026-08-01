@@ -56,6 +56,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `MatchRepository` reads `raybet_matches` with bounded pagination, an explicit `as_of` cutoff, and a `live` compatibility filter that accepts the legacy RayBet status `2` without exposing that transport detail to the UI.
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
 - `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
+- `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.

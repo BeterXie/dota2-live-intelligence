@@ -35,6 +35,8 @@ Both collectors support `--once`, explicit intervals, request timeouts, page/mat
 
 The process-local resolver uses a short TTL and per-match backoff. It validates HTTPS scheme, host allowlist, port, path, userinfo, and fragments before returning a capability to an internal caller. Only the resulting safe availability status is appended to PostgreSQL.
 
+Manual draft save/lock endpoints accept requests only when the direct client address is loopback. They are application writes, not process-control endpoints, and each successful call appends a complete version.
+
 ## Recovery
 
 - If preflight reports schema incompatibility, stop and inspect its failed check codes. Do not mutate legacy tables speculatively.

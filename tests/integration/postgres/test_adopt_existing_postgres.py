@@ -17,11 +17,13 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError
 
 from app.api import create_app
+from app.domain.draft import DraftSlot
 from app.domain.matches import RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
 from app.domain.streams import StreamStatus
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
+    DraftRepository,
     HeroRepository,
     MatchRepository,
     OddsRepository,
@@ -29,6 +31,7 @@ from app.infrastructure.database.repositories import (
     TeamRepository,
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
+from app.services.drafts import DraftService
 from app.settings import require_database_url
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -559,6 +562,66 @@ def test_match_map_detail_reads_causal_odds_and_safe_stream_status(
     assert payload["readiness"]["stream"] == "ready"
     assert "live_url" not in response.text
     assert "m3u8" not in response.text
+
+
+@pytest.mark.postgres
+def test_manual_draft_save_and_lock_are_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = DraftRepository(create_session_factory(adopted_engine))
+    service = DraftService(repository)
+    slots = tuple(
+        DraftSlot(
+            1 if side == "radiant" else 2,
+            side,
+            position,
+            hero_id,
+        )
+        for hero_id, (side, position) in enumerate(
+            (
+                *(("radiant", position) for position in range(1, 6)),
+                *(("dire", position) for position in range(1, 6)),
+            ),
+            start=1,
+        )
+    )
+    draft_at = datetime(2026, 8, 1, 12, 5, tzinfo=UTC)
+    lock_at = datetime(2026, 8, 1, 12, 5, 1, tzinfo=UTC)
+
+    draft = service.save_draft(
+        "match-1", 1, slots=slots, actor="operator", created_at=draft_at
+    )
+    locked = service.lock(
+        "match-1", 1, actor="operator", created_at=lock_at
+    )
+
+    assert draft.version == 1 and not draft.is_locked
+    assert locked.version == 2 and locked.is_locked
+    assert repository.latest("match-1", 1, as_of=draft_at) == draft
+    assert repository.latest("match-1", 1, as_of=lock_at) == locked
+    with adopted_engine.connect() as connection:
+        assert connection.execute(
+            text(
+                """
+                SELECT COUNT(*) FROM live_draft_mappings
+                WHERE raybet_match_id = 'match-1' AND map_number = 1
+                """
+            )
+        ).scalar_one() == 20
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE live_draft_mappings SET is_locked = 1
+                        WHERE raybet_match_id = 'match-1' AND version = 1
+                        """
+                    )
+                )
+        finally:
+            transaction.rollback()
 
 
 @pytest.mark.postgres

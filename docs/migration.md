@@ -16,12 +16,13 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - standalone live Odds Collector with per-match isolation, supported complete-group validation, source/receipt times, atomic idempotent writes, `--once`, and explicit live polling.
 - process-local RayBet stream resolution with strict URL validation, short TTL caching, per-match backoff, safe append-only availability observations, and no public capability serialization;
 - causal match/map detail APIs and a React workspace that switches maps while showing map-specific complete odds and stream readiness.
+- phase 3 manual draft save/read/lock APIs with strict ten-slot validation, causal reads, loopback write protection, advisory version allocation, and append-only locking.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- manual draft and game-state correction workflows;
+- manual draft operator UI and game-state correction workflow;
 - Vision capture and observations;
 - full `LiveMatchContextBuilder`;
 - R.O.S.H. analysis;
@@ -41,4 +42,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Begin migration phase 3 with append-only manual draft versions, lock validation, and manual game-state corrections. Then add accepted Vision observations and the first causal `LiveMatchContextBuilder`.
+Continue migration phase 3 with the manual draft operator UI and append-only game-state corrections. Then add accepted Vision observations and the first causal `LiveMatchContextBuilder`.

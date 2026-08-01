@@ -67,6 +67,9 @@ The implemented endpoint is:
 GET /api/matches?status=live&limit=50&offset=0&as_of=<UTC timestamp>
 GET /api/matches/{match_id}?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}?as_of=<UTC timestamp>
+GET /api/matches/{match_id}/maps/{map_number}/draft?as_of=<UTC timestamp>
+POST /api/matches/{match_id}/maps/{map_number}/draft
+POST /api/matches/{match_id}/maps/{map_number}/draft/lock
 ```
 
 These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
@@ -98,6 +101,8 @@ The Match Collector reads RayBet match types 3, 1, and 2. The Odds Collector rea
 The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never persisted or logged.
 
 `StreamResolver` refreshes an allowlisted HTTPS HLS capability from the RayBet odds response and keeps it only in its instance cache for a short TTL. The append-only `stream_observations_v2` table records availability, source, observation time, and a stable error code without any URL field. It is an internal capability for the future Vision worker, not a public route.
+
+Manual draft writes are loopback-only. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
 
 ## Frontend setup
 
@@ -161,7 +166,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 ## Current limitations
 
 - There is no Vision worker, strategy worker, or post-match worker.
-- Manual draft/state input, R.O.S.H., strategy, replay, and component-health routes are absent.
+- Manual game-state correction, R.O.S.H., strategy, replay, and component-health routes are absent. Draft version/lock APIs are present, while their operator UI is still pending.
 - The React UI supports live-match and map switching with odds/stream readiness, but dynamic game state remains a placeholder until phase 3.
 - The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.

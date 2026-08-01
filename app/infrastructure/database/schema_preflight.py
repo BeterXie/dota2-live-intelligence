@@ -81,7 +81,10 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "side": Text,
         "position": Integer,
         "hero_id": BigInteger,
+        "player_id": BigInteger,
+        "source": Text,
         "is_locked": SmallInteger,
+        "created_by": Text,
         "created_at": Text,
     },
     "live_game_snapshots": {

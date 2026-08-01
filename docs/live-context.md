@@ -24,4 +24,6 @@ Current exclusions are intentional:
 - no signed or short-lived stream capability is returned by the API;
 - no strategy evaluation is triggered by the API read.
 
+The latest manual draft endpoint is also causal: it selects only complete ten-slot versions created at or before `as_of`. Drafts remain separate from match detail until the phase 3 context builder applies the locked-version authority rule.
+
 When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.
