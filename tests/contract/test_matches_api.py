@@ -63,7 +63,7 @@ class StubMatchService:
                 MatchListItem(
                     match=match,
                     source="raybet",
-                    latest_odds=LatestOdds(group, "raybet", 30),
+                    latest_odds=LatestOdds(group, "raybet", "live", 30),
                     readiness=Readiness("ready", "ready", ()),
                 ),
             ),
@@ -132,6 +132,7 @@ def test_matches_contract_is_narrow_and_forwards_safe_filters() -> None:
         "scheduled_at",
         "best_of",
         "status",
+        "phase",
         "updated_at",
         "source",
         "latest_odds",
@@ -143,6 +144,7 @@ def test_matches_contract_is_narrow_and_forwards_safe_filters() -> None:
         "blockers": [],
     }
     assert payload["items"][0]["latest_odds"]["freshness_seconds"] == 30
+    assert payload["items"][0]["latest_odds"]["phase"] == "live"
     assert "live_url" not in response.text
     assert "raw_json" not in response.text
 

@@ -9,6 +9,7 @@ from app.domain.matches import MatchSummary
 from app.domain.odds import OddsGroup
 from app.domain.rosh import RoshAnalysis
 from app.domain.streams import StreamStatus
+from app.domain.teams import ProviderTeamPair
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,7 @@ class GameStateContext:
 @dataclass(frozen=True, slots=True)
 class ContextReadiness:
     match: str
+    teams: str
     odds: str
     stream: str
     draft: str
@@ -56,6 +58,7 @@ class ContextReadiness:
 class LiveMatchContext:
     match: MatchSummary
     map_number: int
+    teams: ProviderTeamPair | None
     draft: DraftVersion | None
     game_state: GameStateContext | None
     odds: OddsGroup | None

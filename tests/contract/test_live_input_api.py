@@ -74,7 +74,7 @@ def payload() -> dict[str, object]:
         "actor": "operator",
         "slots": [
             {
-                "team_id": 1 if side == "radiant" else 2,
+                "canonical_team_id": 1 if side == "radiant" else 2,
                 "side": side,
                 "position": position,
                 "hero_id": hero_id,

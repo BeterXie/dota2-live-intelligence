@@ -38,7 +38,7 @@ export function DraftEditor({
   onLock: (actor: string) => Promise<void>;
 }) {
   const [actor, setActor] = useState("");
-  const [teamIds, setTeamIds] = useState<Record<DraftSide, string>>({
+  const [canonicalTeamIds, setCanonicalTeamIds] = useState<Record<DraftSide, string>>({
     radiant: "",
     dire: "",
   });
@@ -52,18 +52,18 @@ export function DraftEditor({
     const nextPlayers = blankRows();
     for (const slot of draft.slots) {
       const index = slot.position - 1;
-      nextTeams[slot.side] = String(slot.teamId);
+      nextTeams[slot.side] = String(slot.canonicalTeamId);
       nextHeroes[slot.side][index] = String(slot.heroId);
       nextPlayers[slot.side][index] = slot.playerId === null ? "" : String(slot.playerId);
     }
-    setTeamIds(nextTeams);
+    setCanonicalTeamIds(nextTeams);
     setHeroIds(nextHeroes);
     setPlayerIds(nextPlayers);
     setActor(draft.createdBy);
   }, [draft]);
 
   const validation = useMemo(() => {
-    const teams = SIDES.map((side) => positiveInteger(teamIds[side]));
+    const teams = SIDES.map((side) => positiveInteger(canonicalTeamIds[side]));
     if (teams.some((value) => value === null)) return "请填写两支队伍 ID";
     if (teams[0] === teams[1]) return "天辉与夜魇队伍必须不同";
     const heroes = SIDES.flatMap((side) => heroIds[side].map(positiveInteger));
@@ -76,18 +76,18 @@ export function DraftEditor({
     if (duplicate(players as number[])) return "玩家不能重复";
     if (actor.trim() === "") return "请填写操作人";
     return null;
-  }, [actor, heroIds, playerIds, teamIds]);
+  }, [actor, canonicalTeamIds, heroIds, playerIds]);
 
   const formMatchesDraft = useMemo(() => {
     if (draft === null || validation !== null) return false;
     return draft.slots.every((slot) => {
       const index = slot.position - 1;
       const player = playerIds[slot.side][index];
-      return positiveInteger(teamIds[slot.side]) === slot.teamId
+      return positiveInteger(canonicalTeamIds[slot.side]) === slot.canonicalTeamId
         && positiveInteger(heroIds[slot.side][index]) === slot.heroId
         && (player === "" ? null : positiveInteger(player)) === slot.playerId;
     });
-  }, [draft, heroIds, playerIds, teamIds, validation]);
+  }, [canonicalTeamIds, draft, heroIds, playerIds, validation]);
 
   const busy = mutation.kind === "saving";
 
@@ -106,7 +106,7 @@ export function DraftEditor({
   async function save(): Promise<void> {
     if (validation !== null) return;
     const slots: DraftSlot[] = SIDES.flatMap((side) => POSITIONS.map((position, index) => ({
-      teamId: positiveInteger(teamIds[side]) as number,
+      canonicalTeamId: positiveInteger(canonicalTeamIds[side]) as number,
       side,
       position,
       heroId: positiveInteger(heroIds[side][index]) as number,
@@ -134,12 +134,15 @@ export function DraftEditor({
       <div className="draft-teams">
         {SIDES.map((side) => (
           <div className="draft-team" key={side}>
-            <Field label={`${side === "radiant" ? "天辉" : "夜魇"}队伍 ID`}>
+            <Field label={`${side === "radiant" ? "天辉" : "夜魇"} Canonical 队伍 ID`}>
               <Input
-                aria-label={`${side === "radiant" ? "天辉" : "夜魇"}队伍 ID`}
+                aria-label={`${side === "radiant" ? "天辉" : "夜魇"} Canonical 队伍 ID`}
                 inputMode="numeric"
-                value={teamIds[side]}
-                onChange={(_, data) => setTeamIds((current) => ({ ...current, [side]: data.value }))}
+                value={canonicalTeamIds[side]}
+                onChange={(_, data) => setCanonicalTeamIds((current) => ({
+                  ...current,
+                  [side]: data.value,
+                }))}
               />
             </Field>
             <div className="draft-slot-heading" aria-hidden>

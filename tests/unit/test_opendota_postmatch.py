@@ -7,9 +7,17 @@ import pytest
 from app.domain.draft import DraftSlot, DraftVersion
 from app.domain.matches import MatchSummary
 from app.domain.postmatch import OpenDotaIdentity
+from app.domain.teams import ProviderTeamIdentity, ProviderTeamPair
 from app.infrastructure.opendota import normalize_exact_match
 
 NOW = datetime(2026, 8, 1, 18, tzinfo=UTC)
+
+
+def _teams() -> ProviderTeamPair:
+    return ProviderTeamPair(
+        ProviderTeamIdentity(1, 11, 1001, 101, 10001, "manual", NOW),
+        ProviderTeamIdentity(2, 22, 1002, 202, 10002, "manual", NOW),
+    )
 
 
 def _draft() -> DraftVersion:
@@ -45,11 +53,14 @@ def _payload() -> dict[str, object]:
 
 
 def test_opendota_result_requires_exact_team_league_schedule_and_draft() -> None:
-    match = MatchSummary("41", "League", "A", "B", NOW, 3, "5", NOW, 11, 22)
+    match = MatchSummary(
+        "41", "League", "A", "B", NOW, 3, "5", NOW, 1001, 1002
+    )
     observation = normalize_exact_match(
         _payload(),
         match=match,
         draft=_draft(),
+        teams=_teams(),
         identity=OpenDotaIdentity(101, 202, 303),
         observed_at=NOW,
     )
@@ -65,6 +76,7 @@ def test_opendota_result_requires_exact_team_league_schedule_and_draft() -> None
             conflict,
             match=match,
             draft=_draft(),
+            teams=_teams(),
             identity=OpenDotaIdentity(101, 202, 303),
             observed_at=NOW,
         )

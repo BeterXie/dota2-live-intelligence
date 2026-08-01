@@ -23,6 +23,7 @@ from app.domain.strategy import (
     StrategyRecommendation,
 )
 from app.domain.streams import StreamStatus
+from app.domain.teams import ProviderTeamIdentity, ProviderTeamPair
 from app.services.strategy import StrategyService
 from app.services.strategy_engine import STRATEGY_VERSION, StrategyEngine
 
@@ -79,14 +80,23 @@ def _context(
         NOW,
     )
     readiness = ContextReadiness(
-        "ready",
-        "ready",
-        "ready",
-        "ready",
-        "ready",
-        "ready",
-        "ready" if not blockers else "blocked",
-        blockers,
+        match="ready",
+        teams="ready",
+        odds="ready",
+        stream="ready",
+        draft="ready",
+        game_state="ready",
+        rosh="ready",
+        strategy="ready" if not blockers else "blocked",
+        blockers=blockers,
+    )
+    teams = (
+        ProviderTeamPair(
+            ProviderTeamIdentity(1, 1, 11, 101, 1001, "manual", NOW),
+            ProviderTeamIdentity(2, 2, 22, 202, 1002, "manual", NOW),
+        )
+        if mapped
+        else None
     )
     return LiveMatchContext(
         match=MatchSummary(
@@ -98,10 +108,13 @@ def _context(
             3,
             "live",
             NOW,
-            1 if mapped else None,
-            2 if mapped else None,
+            11,
+            22,
+            "live",
+            1,
         ),
         map_number=1,
+        teams=teams,
         draft=draft,
         game_state=GameStateContext(
             600,

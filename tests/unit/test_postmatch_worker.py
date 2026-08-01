@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from app.domain.draft import DraftSlot, DraftVersion
 from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.postmatch import CoreMapResult, PostmatchResult, parse_raybet_map_final
+from app.domain.teams import ProviderTeamIdentity, ProviderTeamPair
 from app.infrastructure.raybet.client import RayBetOddsResponse
 from workers.postmatch import PostmatchWorker, parse_args
 
@@ -45,7 +46,7 @@ def _payload(*, winner: int = 1) -> dict[str, object]:
 
 def _draft() -> DraftVersion:
     slots = tuple(
-        DraftSlot(11 if side == "radiant" else 22, side, position, hero)
+        DraftSlot(101 if side == "radiant" else 202, side, position, hero)
         for hero, (side, position) in enumerate(
             (
                 *(("radiant", value) for value in range(1, 6)),
@@ -112,6 +113,24 @@ class Drafts:
         return _draft()
 
 
+class Teams:
+    def latest_pair_for_raybet(
+        self,
+        raybet_team_one_id: int,
+        raybet_team_two_id: int,
+        *,
+        as_of: datetime,
+    ) -> ProviderTeamPair:
+        return ProviderTeamPair(
+            ProviderTeamIdentity(
+                1, 101, raybet_team_one_id, 1001, 10001, "manual", NOW
+            ),
+            ProviderTeamIdentity(
+                2, 202, raybet_team_two_id, 2002, 20002, "manual", NOW
+            ),
+        )
+
+
 class Client:
     def match_odds(self, match_id: str) -> RayBetOddsResponse:
         return RayBetOddsResponse(_payload(), NOW)
@@ -125,7 +144,10 @@ class Store:
         return (("41", 1),)
 
     def find_exact_core_result(
-        self, match: MatchSummary, draft: DraftVersion
+        self,
+        match: MatchSummary,
+        draft: DraftVersion,
+        teams: ProviderTeamPair,
     ) -> CoreMapResult:
         return CoreMapResult(9001, "radiant", 2400, 30, 20, NOW, "b" * 64)
 
@@ -140,7 +162,7 @@ class Store:
 def test_worker_reconciles_sources_and_evaluates_without_orders() -> None:
     store = Store()
     summary = PostmatchWorker(
-        Matches(), Drafts(), store, Client(), clock=lambda: NOW
+        Matches(), Drafts(), Teams(), store, Client(), clock=lambda: NOW
     ).collect_once()
 
     assert summary.confirmed == 1 and summary.evaluations == 3

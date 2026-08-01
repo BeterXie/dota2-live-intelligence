@@ -31,11 +31,17 @@ def _row() -> dict[str, object]:
 
 
 def test_normalize_match_uses_exact_team_order_and_utc_schedule() -> None:
-    observation = normalize_match(_row(), observed_at=OBSERVED_AT)
+    observation = normalize_match(
+        _row(), match_type=1, observed_at=OBSERVED_AT
+    )
 
     assert observation.raybet_match_id == "1001"
     assert (observation.team_one, observation.team_two) == ("Radiant", "Dire")
-    assert (observation.team_one_id, observation.team_two_id) == (11, 22)
+    assert (
+        observation.raybet_team_one_id,
+        observation.raybet_team_two_id,
+    ) == (11, 22)
+    assert observation.phase == "live"
     assert observation.tournament == "Test Cup"
     assert observation.scheduled_at == datetime(2026, 8, 1, 12, 30, tzinfo=UTC)
     assert observation.best_of == 3
@@ -68,6 +74,6 @@ def test_normalize_match_fails_closed(
     row.update(change)
 
     with pytest.raises(MatchNormalizationError) as raised:
-        normalize_match(row, observed_at=OBSERVED_AT)
+        normalize_match(row, match_type=1, observed_at=OBSERVED_AT)
 
     assert raised.value.error_code == error_code

@@ -74,7 +74,7 @@ def _payloads() -> dict[str, dict[str, object]]:
 def _draft(*, players: bool = False) -> DraftVersion:
     slots = tuple(
         DraftSlot(
-            team_id=1 if index <= 5 else 2,
+            canonical_team_id=1 if index <= 5 else 2,
             side="radiant" if index <= 5 else "dire",
             position=((index - 1) % 5) + 1,
             hero_id=index,

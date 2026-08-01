@@ -13,6 +13,7 @@ export interface MatchOddsGroup {
   period: string;
   observedAt: string;
   source: "raybet";
+  phase: "prematch" | "live";
   freshnessSeconds: number;
   outcomes: OddsOutcome[];
 }
@@ -43,6 +44,7 @@ export interface LiveMatchSummary {
   scheduledAt: string | null;
   bestOf: number | null;
   status: string | null;
+  phase: "prematch" | "live";
   updatedAt: string;
   source: "raybet";
   latestOdds: MatchOddsGroup | null;

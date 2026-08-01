@@ -10,7 +10,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from app.domain.odds import CollectedOddsGroup
 from app.infrastructure.database import build_engine, create_session_factory
@@ -18,6 +18,7 @@ from app.infrastructure.database.repositories import (
     HealthRepository,
     MatchRepository,
     OddsRepository,
+    PrematchOddsRepository,
 )
 from app.infrastructure.database.schema_preflight import run_preflight
 from app.infrastructure.raybet import (
@@ -39,8 +40,14 @@ class OddsClient(Protocol):
     def match_odds(self, match_id: str) -> RayBetOddsResponse: ...
 
 
-class LiveMatchReader(Protocol):
-    def list_live_ids(self, *, as_of: datetime, limit: int) -> tuple[str, ...]: ...
+class PhaseMatchReader(Protocol):
+    def list_phase_ids(
+        self,
+        *,
+        phase: Literal["prematch", "live"],
+        as_of: datetime,
+        limit: int,
+    ) -> tuple[str, ...]: ...
 
 
 class OddsWriter(Protocol):
@@ -80,9 +87,10 @@ class RayBetOddsCollector:
     def __init__(
         self,
         client: OddsClient,
-        matches: LiveMatchReader,
+        matches: PhaseMatchReader,
         odds: OddsWriter,
         *,
+        phase: Literal["prematch", "live"],
         match_limit: int = 100,
         backoff: ExponentialBackoff | None = None,
     ) -> None:
@@ -91,21 +99,25 @@ class RayBetOddsCollector:
         self._client = client
         self._matches = matches
         self._odds = odds
+        self._phase = phase
         self._match_limit = match_limit
         self._backoff = backoff or ExponentialBackoff()
 
     def collect_once(self) -> OddsCollectionSummary:
         cycle_at = datetime.now(UTC)
-        match_ids = self._matches.list_live_ids(as_of=cycle_at, limit=self._match_limit)
+        match_ids = self._matches.list_phase_ids(
+            phase=self._phase, as_of=cycle_at, limit=self._match_limit
+        )
         requests = groups = snapshots = unchanged = incomplete = errors = skipped = 0
         latest_observed_at: datetime | None = None
         for match_id in match_ids:
-            request_key = f"odds:{match_id}"
+            request_key = f"odds:{self._phase}:{match_id}"
             if self._backoff.blocked(request_key):
                 skipped += 1
                 _log(
                     "request_backoff",
                     raybet_match_id=match_id,
+                    phase=self._phase,
                     retry_in_seconds=round(
                         self._backoff.retry_in_seconds(request_key), 3
                     ),
@@ -126,6 +138,7 @@ class RayBetOddsCollector:
                     _log(
                         "complete_group_missing",
                         raybet_match_id=match_id,
+                        phase=self._phase,
                         observed_at=response.received_at.isoformat(),
                         status="degraded",
                     )
@@ -145,6 +158,7 @@ class RayBetOddsCollector:
                 _log(
                     "match_failed",
                     raybet_match_id=match_id,
+                    phase=self._phase,
                     error_code=_safe_error_code(error),
                     status="error",
                 )
@@ -165,6 +179,7 @@ class RayBetOddsCollector:
         )
         _log(
             "cycle_completed",
+            phase=self._phase,
             **asdict(summary),
             status="degraded" if errors or skipped or incomplete else "ok",
         )
@@ -198,6 +213,14 @@ def parse_args(
         type=_positive_float,
         default=_positive_float(source.get("COLLECTOR_LIVE_INTERVAL_SECONDS", "8")),
         help="seconds between live odds collection cycles",
+    )
+    parser.add_argument(
+        "--prematch-interval",
+        type=_positive_float,
+        default=_positive_float(
+            source.get("COLLECTOR_PREMATCH_INTERVAL_SECONDS", "60")
+        ),
+        help="seconds between pre-match odds collection cycles",
     )
     parser.add_argument(
         "--timeout",
@@ -248,8 +271,11 @@ def run(arguments: argparse.Namespace) -> int:
         factory = create_session_factory(engine)
         health = WorkerHealthReporter(HealthRepository(factory))
         matches = MatchRepository(factory)
-        odds = OddsRepository(factory)
-        backoff = ExponentialBackoff(
+        live_backoff = ExponentialBackoff(
+            initial_seconds=arguments.backoff_initial,
+            maximum_seconds=arguments.backoff_max,
+        )
+        prematch_backoff = ExponentialBackoff(
             initial_seconds=arguments.backoff_initial,
             maximum_seconds=arguments.backoff_max,
         )
@@ -257,23 +283,49 @@ def run(arguments: argparse.Namespace) -> int:
             base_url=arguments.base_url,
             timeout_seconds=arguments.timeout,
         ) as client:
-            collector = RayBetOddsCollector(
+            live_collector = RayBetOddsCollector(
                 client,
                 matches,
-                odds,
+                OddsRepository(factory),
+                phase="live",
                 match_limit=arguments.match_limit,
-                backoff=backoff,
+                backoff=live_backoff,
             )
+            prematch_collector = RayBetOddsCollector(
+                client,
+                matches,
+                PrematchOddsRepository(factory),
+                phase="prematch",
+                match_limit=arguments.match_limit,
+                backoff=prematch_backoff,
+            )
+            next_prematch = 0.0
             while True:
                 started = time.monotonic()
-                summary = collector.collect_once()
+                live_summary = live_collector.collect_once()
+                prematch_summary = OddsCollectionSummary()
+                if arguments.once or started >= next_prematch:
+                    prematch_summary = prematch_collector.collect_once()
+                    next_prematch = started + arguments.prematch_interval
+                total_errors = live_summary.errors + prematch_summary.errors
+                total_backoff = (
+                    live_summary.backoff_skipped
+                    + prematch_summary.backoff_skipped
+                )
                 health.record(
                     "raybet_odds_collector",
-                    degraded=summary.errors > 0 or summary.backoff_skipped > 0,
-                    details=asdict(summary),
+                    degraded=total_errors > 0 or total_backoff > 0,
+                    details={
+                        "live_matches": live_summary.active_matches,
+                        "prematch_matches": prematch_summary.active_matches,
+                        "live_snapshots": live_summary.snapshots,
+                        "prematch_snapshots": prematch_summary.snapshots,
+                        "errors": total_errors,
+                        "backoff_skipped": total_backoff,
+                    },
                 )
                 if arguments.once:
-                    return 1 if summary.errors else 0
+                    return 1 if total_errors else 0
                 delay = max(0.0, arguments.interval - (time.monotonic() - started))
                 time.sleep(delay)
     finally:

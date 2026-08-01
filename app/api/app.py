@@ -13,6 +13,7 @@ from app.api.routers.matches import router as matches_router
 from app.api.routers.replay import router as replay_router
 from app.api.routers.rosh import router as rosh_router
 from app.api.routers.strategy import router as strategy_router
+from app.api.routers.team_identities import router as team_identities_router
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
@@ -21,9 +22,11 @@ from app.infrastructure.database.repositories import (
     MatchRepository,
     OddsRepository,
     PostmatchRepository,
+    PrematchOddsRepository,
     RoshAnalysisRepository,
     StrategyRecommendationRepository,
     StreamRepository,
+    TeamIdentityRepository,
     VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import assert_runtime_schema
@@ -37,6 +40,7 @@ from app.services.replay import ReplayService
 from app.services.rosh import RoshAnalysisService
 from app.services.strategy import StrategyService
 from app.services.strategy_engine import StrategyEngine
+from app.services.team_identities import TeamIdentityService
 from app.settings import Settings
 
 
@@ -48,6 +52,7 @@ def create_app(
     strategy_service: StrategyService | None = None,
     replay_service: ReplayService | None = None,
     health_service: HealthService | None = None,
+    team_identity_service: TeamIdentityService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -65,10 +70,12 @@ def create_app(
             game_state_repository = GameStateRepository(factory)
             vision_repository = VisionObservationRepository(factory)
             rosh_repository = RoshAnalysisRepository(factory)
+            team_identity_repository = TeamIdentityRepository(factory)
             app.state.match_service = MatchService(
                 match_repository,
                 odds_repository,
                 stream_repository,
+                PrematchOddsRepository(factory),
             )
             app.state.draft_service = draft_service or DraftService(draft_repository)
             app.state.game_state_service = game_state_service or GameStateService(
@@ -95,6 +102,7 @@ def create_app(
                     game_state_repository,
                     vision_repository,
                     stream_repository,
+                    team_identity_repository,
                     rosh_repository,
                 ),
                 StrategyEngine(),
@@ -105,6 +113,10 @@ def create_app(
             )
             app.state.health_service = health_service or HealthService(
                 HealthRepository(factory)
+            )
+            app.state.team_identity_service = (
+                team_identity_service
+                or TeamIdentityService(team_identity_repository)
             )
         yield
         if database_engine is not None:
@@ -125,6 +137,8 @@ def create_app(
         app.state.replay_service = replay_service
     if health_service is not None:
         app.state.health_service = health_service
+    if team_identity_service is not None:
+        app.state.team_identity_service = team_identity_service
     app.include_router(matches_router)
     app.include_router(live_input_router)
     app.include_router(game_state_router)
@@ -132,4 +146,5 @@ def create_app(
     app.include_router(strategy_router)
     app.include_router(replay_router)
     app.include_router(health_router)
+    app.include_router(team_identities_router)
     return app

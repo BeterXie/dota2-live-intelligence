@@ -20,12 +20,14 @@ from app.domain.postmatch import (
     PostmatchResult,
     parse_raybet_map_final,
 )
+from app.domain.teams import ProviderTeamPair
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
     HealthRepository,
     MatchRepository,
     PostmatchRepository,
+    TeamIdentityRepository,
 )
 from app.infrastructure.database.schema_preflight import run_preflight
 from app.infrastructure.opendota import (
@@ -54,13 +56,23 @@ class DraftReader(Protocol):
     ) -> DraftVersion | None: ...
 
 
+class TeamIdentityReader(Protocol):
+    def latest_pair_for_raybet(
+        self,
+        raybet_team_one_id: int,
+        raybet_team_two_id: int,
+        *,
+        as_of: datetime,
+    ) -> ProviderTeamPair | None: ...
+
+
 class PostmatchStore(Protocol):
     def pending_candidates(self, *, limit: int) -> tuple[tuple[str, int], ...]: ...
     def find_exact_core_result(
-        self, match: MatchSummary, draft: DraftVersion
+        self, match: MatchSummary, draft: DraftVersion, teams: ProviderTeamPair
     ) -> CoreMapResult | None: ...
     def resolve_opendota_identity(
-        self, match: MatchSummary
+        self, match: MatchSummary, teams: ProviderTeamPair
     ) -> OpenDotaIdentity | None: ...
     def insert_core_match(
         self, observation: OpenDotaMatchObservation
@@ -103,6 +115,7 @@ class PostmatchWorker:
         self,
         matches: MatchReader,
         drafts: DraftReader,
+        teams: TeamIdentityReader,
         store: PostmatchStore,
         client: OddsClient,
         opendota: OpenDotaLookup | None = None,
@@ -113,6 +126,7 @@ class PostmatchWorker:
     ) -> None:
         self._matches = matches
         self._drafts = drafts
+        self._teams = teams
         self._store = store
         self._client = client
         self._opendota = opendota
@@ -161,24 +175,40 @@ class PostmatchWorker:
         if (
             detail is None
             or draft is None
-            or detail.match.team_one_id is None
-            or detail.match.team_two_id is None
+            or detail.match.raybet_team_one_id is None
+            or detail.match.raybet_team_two_id is None
         ):
+            return "pending", 0
+        teams = self._teams.latest_pair_for_raybet(
+            detail.match.raybet_team_one_id,
+            detail.match.raybet_team_two_id,
+            as_of=now,
+        )
+        if teams is None:
             return "pending", 0
         response = self._client.match_odds(match_id)
         final = parse_raybet_map_final(
             response.result,
             map_number,
             match_id=match_id,
-            team_ids=(detail.match.team_one_id, detail.match.team_two_id),
+            team_ids=(
+                detail.match.raybet_team_one_id,
+                detail.match.raybet_team_two_id,
+            ),
             observed_at=response.received_at,
         )
         radiant_team = next(
-            iter({slot.team_id for slot in draft.slots if slot.side == "radiant"})
+            iter(
+                {
+                    slot.canonical_team_id
+                    for slot in draft.slots
+                    if slot.side == "radiant"
+                }
+            )
         )
-        if radiant_team == detail.match.team_one_id:
+        if radiant_team == teams.team_one.canonical_team_id:
             radiant_raybet_side = "team_one"
-        elif radiant_team == detail.match.team_two_id:
+        elif radiant_team == teams.team_two.canonical_team_id:
             radiant_raybet_side = "team_two"
         else:
             return "pending", 0
@@ -188,12 +218,12 @@ class PostmatchWorker:
                 "radiant" if final.winner_side == radiant_raybet_side else "dire"
             )
         core = (
-            self._store.find_exact_core_result(detail.match, draft)
+            self._store.find_exact_core_result(detail.match, draft, teams)
             if final.status == "confirmed"
             else None
         )
         if core is None and final.status == "confirmed" and self._opendota is not None:
-            core = self._fetch_opendota_result(detail.match, draft)
+            core = self._fetch_opendota_result(detail.match, draft, teams)
         blockers = []
         if final.status != "confirmed":
             blockers.append(final.reason)
@@ -252,14 +282,19 @@ class PostmatchWorker:
         return status, self._store.evaluate(result, evaluated_at=now)
 
     def _fetch_opendota_result(
-        self, match: MatchSummary, draft: DraftVersion
+        self,
+        match: MatchSummary,
+        draft: DraftVersion,
+        teams: ProviderTeamPair,
     ) -> CoreMapResult | None:
         if match.scheduled_at is None or self._opendota is None:
             return None
-        identity = self._store.resolve_opendota_identity(match)
+        identity = self._store.resolve_opendota_identity(match, teams)
         if identity is None:
             return None
-        summaries = self._opendota.team_matches(identity.team_one_id).payload
+        summaries = self._opendota.team_matches(
+            identity.opendota_team_one_id
+        ).payload
         if not isinstance(summaries, list):
             return None
         candidate_ids = []
@@ -284,6 +319,7 @@ class PostmatchWorker:
                         response.payload,
                         match=match,
                         draft=draft,
+                        teams=teams,
                         identity=identity,
                         observed_at=response.received_at,
                     )
@@ -393,6 +429,7 @@ def run(arguments: argparse.Namespace) -> int:
             worker = PostmatchWorker(
                 MatchRepository(factory),
                 DraftRepository(factory),
+                TeamIdentityRepository(factory),
                 PostmatchRepository(factory),
                 client,
                 opendota,

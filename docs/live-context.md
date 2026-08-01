@@ -5,7 +5,7 @@ The first immutable `LiveMatchContext` is implemented as an internal application
 The current match-list application service establishes the first causal boundary:
 
 1. `GET /api/matches` accepts an optional timezone-aware `as_of` timestamp; omitting it captures the current UTC time once for the request.
-2. Match rows must have `updated_at <= as_of`.
+2. Match metadata is selected from the latest append-only `match_state_snapshots_v2` row with `observed_at <= as_of`; map, phase, team names, RayBet team IDs, status, schedule, and BO therefore replay together.
 3. Odds rows must have `received_at <= as_of`.
 4. Odds enter the response only as a supported, complete outcome group with at least two distinct outcomes and valid prices.
 5. The newest qualifying odds group is selected independently for each returned match.
@@ -33,12 +33,15 @@ New Vision observations are classified at a fixed `0.9` confidence boundary. Acc
 `LiveMatchContextBuilder.build(match_id, map_number, as_of)` now:
 
 1. captures or validates one UTC-aware `as_of`;
-2. reads the match and the selected map's latest complete odds group at that boundary;
-3. selects only the latest complete locked draft at that boundary;
-4. selects a manual correction when available, otherwise the latest accepted Vision V2 observation; display-only Vision never enters the context;
-5. reads safe stream availability without resolving or serializing a capability;
-6. applies 120-second odds/stream freshness and 30-second game-state freshness;
-7. returns stable blockers plus deterministic record/time references for every selected input.
+2. reads the causal match-state snapshot and the selected map's latest complete live odds group at that boundary;
+3. resolves each RayBet team ID through the latest causal `team_identity_mappings_v2` row, keeping canonical, RayBet, OpenDota, and STRATZ IDs distinct;
+4. selects only the latest complete locked draft at that boundary and requires its canonical teams to match the crosswalk;
+5. selects a manual correction when available, otherwise the latest accepted Vision V2 observation; display-only Vision never enters the context;
+6. reads safe stream availability without resolving or serializing a capability;
+7. applies 120-second odds/stream freshness and 30-second game-state freshness;
+8. returns stable snapshot, team-mapping, odds, draft, state, stream, and R.O.S.H. record/time references.
+
+Missing RayBet IDs produce `team.raybet_identity_missing`; missing crosswalk rows produce `team.provider_mapping_missing`; a locked draft whose canonical teams disagree with the crosswalk produces `draft.team_mapping_conflict`. No provider ID is used as another provider's ID merely because the integer values happen to match.
 
 R.O.S.H. contributes `rosh.analysis_missing` until a causal analysis for the selected locked draft version exists. When such an analysis is provided to the builder, its record/time reference is included and the R.O.S.H. readiness becomes ready. Strategy readiness still depends on every other blocker being clear.
 

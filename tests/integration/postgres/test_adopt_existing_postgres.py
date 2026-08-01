@@ -25,6 +25,7 @@ from app.domain.postmatch import OpenDotaMatchObservation, PostmatchResult
 from app.domain.rosh import RoshAnalysis, RoshScoreResult
 from app.domain.strategy import StrategyRecommendation
 from app.domain.streams import StreamStatus
+from app.domain.teams import ProviderTeamIdentity
 from app.domain.vision import VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
@@ -35,9 +36,11 @@ from app.infrastructure.database.repositories import (
     MatchRepository,
     OddsRepository,
     PostmatchRepository,
+    PrematchOddsRepository,
     RoshAnalysisRepository,
     StrategyRecommendationRepository,
     StreamRepository,
+    TeamIdentityRepository,
     TeamRepository,
     VisionObservationRepository,
 )
@@ -380,12 +383,14 @@ def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
         tournament="New Cup",
         team_one="One",
         team_two="Two",
-        team_one_id=11,
-        team_two_id=22,
+        raybet_team_one_id=11,
+        raybet_team_two_id=22,
         scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
         best_of=3,
         status="2",
         current_map=1,
+        phase="live",
+        raybet_match_type=1,
         observed_at=datetime(2026, 8, 1, 12, 0, 10, tzinfo=UTC),
     )
     stale = RayBetMatchObservation(
@@ -393,12 +398,14 @@ def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
         tournament="Old Cup",
         team_one="Wrong One",
         team_two="Wrong Two",
-        team_one_id=33,
-        team_two_id=44,
+        raybet_team_one_id=33,
+        raybet_team_two_id=44,
         scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
         best_of=3,
         status="1",
         current_map=None,
+        phase="prematch",
+        raybet_match_type=3,
         observed_at=datetime(2026, 8, 1, 12, 0, tzinfo=UTC),
     )
 
@@ -435,11 +442,13 @@ def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
         "2",
     )
     assert row["live_url"] is None
-    assert metadata["schema"] == "dli_raybet_match_v1"
+    assert metadata["schema"] == "dli_raybet_match_v2"
     assert set(metadata) == {
         "schema",
         "id",
         "game_id",
+        "phase",
+        "raybet_match_type",
         "tournament_name",
         "start_time",
         "round",
@@ -448,6 +457,261 @@ def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
         "team",
     }
     assert legacy_revision == "20260801_0020"
+
+
+@pytest.mark.postgres
+def test_match_state_snapshots_replay_map_team_and_status_as_of(
+    adopted_engine: Engine,
+) -> None:
+    repository = MatchRepository(create_session_factory(adopted_engine))
+    base = datetime(2026, 8, 1, 12, 30, tzinfo=UTC)
+    observations = (
+        RayBetMatchObservation(
+            "history-match",
+            "History Cup",
+            "Alpha",
+            "Beta",
+            101,
+            202,
+            base + timedelta(hours=1),
+            3,
+            "1",
+            None,
+            "prematch",
+            3,
+            base,
+        ),
+        RayBetMatchObservation(
+            "history-match",
+            "History Cup",
+            "Alpha",
+            "Beta",
+            101,
+            202,
+            base + timedelta(hours=1),
+            3,
+            "2",
+            1,
+            "live",
+            1,
+            base + timedelta(minutes=1),
+        ),
+        RayBetMatchObservation(
+            "history-match",
+            "History Cup",
+            "Alpha Renamed",
+            "Beta",
+            101,
+            202,
+            base + timedelta(hours=1),
+            3,
+            "2",
+            2,
+            "live",
+            1,
+            base + timedelta(minutes=2),
+        ),
+    )
+    assert all(repository.upsert_observation(item) for item in observations)
+
+    prematch = repository.get_detail(
+        "history-match", as_of=base + timedelta(seconds=30)
+    )
+    map_one = repository.get_detail(
+        "history-match", as_of=base + timedelta(minutes=1, seconds=30)
+    )
+    map_two = repository.get_detail(
+        "history-match", as_of=base + timedelta(minutes=2, seconds=30)
+    )
+
+    assert prematch is not None
+    assert prematch.match.phase == "prematch" and prematch.current_map is None
+    assert prematch.match.status == "1" and prematch.match.team_one == "Alpha"
+    assert map_one is not None
+    assert map_one.match.phase == "live" and map_one.current_map == 1
+    assert map_one.match.team_one == "Alpha"
+    assert map_two is not None
+    assert map_two.current_map == 2 and map_two.match.team_one == "Alpha Renamed"
+    with adopted_engine.connect() as connection:
+        assert connection.execute(
+            text(
+                """
+                SELECT COUNT(*) FROM match_state_snapshots_v2
+                WHERE raybet_match_id = 'history-match'
+                """
+            )
+        ).scalar_one() == 3
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE match_state_snapshots_v2 SET status = '5'
+                        WHERE raybet_match_id = 'history-match'
+                        """
+                    )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_provider_team_identity_mapping_is_explicit_and_causal(
+    adopted_engine: Engine,
+) -> None:
+    base = datetime(2026, 8, 1, 13, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name)
+                VALUES (8101, 'Mapped Alpha'), (8202, 'Mapped Beta')
+                ON CONFLICT (team_id) DO NOTHING
+                """
+            )
+        )
+    repository = TeamIdentityRepository(create_session_factory(adopted_engine))
+    repository.record(
+        ProviderTeamIdentity(None, 8101, 101, 9101, 19101, "manual", base),
+        created_by="operator",
+    )
+    repository.record(
+        ProviderTeamIdentity(None, 8202, 202, 9202, 19202, "manual", base),
+        created_by="operator",
+    )
+    repository.record(
+        ProviderTeamIdentity(
+            None,
+            8101,
+            101,
+            9111,
+            19101,
+            "manual",
+            base + timedelta(minutes=1),
+        ),
+        created_by="operator",
+    )
+
+    before = repository.latest_pair_for_raybet(
+        101, 202, as_of=base + timedelta(seconds=30)
+    )
+    after = repository.latest_pair_for_raybet(
+        101, 202, as_of=base + timedelta(minutes=2)
+    )
+
+    assert before is not None and after is not None
+    assert before.team_one.canonical_team_id == 8101
+    assert before.team_one.raybet_team_id == 101
+    assert before.team_one.opendota_team_id == 9101
+    assert before.team_one.stratz_team_id == 19101
+    assert after.team_one.opendota_team_id == 9111
+    assert after.team_two.raybet_team_id == 202
+
+
+@pytest.mark.postgres
+def test_prematch_odds_remain_isolated_when_same_match_turns_live(
+    adopted_engine: Engine,
+) -> None:
+    factory = create_session_factory(adopted_engine)
+    matches = MatchRepository(factory)
+    prematch_odds = PrematchOddsRepository(factory)
+    live_odds = OddsRepository(factory)
+    base = datetime(2026, 8, 1, 14, tzinfo=UTC)
+    matches.upsert_observation(
+        RayBetMatchObservation(
+            "phase-match",
+            "Phase Cup",
+            "One",
+            "Two",
+            301,
+            302,
+            base + timedelta(hours=1),
+            3,
+            "1",
+            None,
+            "prematch",
+            3,
+            base,
+        )
+    )
+    prematch_group = CollectedOddsGroup(
+        "phase-match",
+        "prematch-map-one",
+        "winner",
+        "map_1",
+        base + timedelta(seconds=1),
+        (
+            CollectedOddsOutcome(
+                "pre-one", "team_one", None, "team_one", 1.7, "1", base
+            ),
+            CollectedOddsOutcome(
+                "pre-two", "team_two", None, "team_two", 2.2, "1", base
+            ),
+        ),
+    )
+    assert prematch_odds.insert_complete_group(prematch_group) == 2
+    matches.upsert_observation(
+        RayBetMatchObservation(
+            "phase-match",
+            "Phase Cup",
+            "One",
+            "Two",
+            301,
+            302,
+            base + timedelta(hours=1),
+            3,
+            "2",
+            1,
+            "live",
+            1,
+            base + timedelta(minutes=1),
+        )
+    )
+    live_group = CollectedOddsGroup(
+        "phase-match",
+        "live-map-one",
+        "winner",
+        "map_1",
+        base + timedelta(minutes=1, seconds=1),
+        (
+            CollectedOddsOutcome(
+                "live-one", "team_one", None, "team_one", 1.9, "1", base
+            ),
+            CollectedOddsOutcome(
+                "live-two", "team_two", None, "team_two", 2.0, "1", base
+            ),
+        ),
+    )
+    assert live_odds.insert_complete_group(live_group) == 2
+
+    as_of = base + timedelta(minutes=2)
+    stored_prematch = prematch_odds.latest_complete_group_for_period(
+        "phase-match", period="map_1", as_of=as_of
+    )
+    stored_live = live_odds.latest_complete_group_for_period(
+        "phase-match", period="map_1", as_of=as_of
+    )
+    assert stored_prematch is not None and stored_prematch.odds_group_id == (
+        "prematch-map-one"
+    )
+    assert stored_live is not None and stored_live.odds_group_id == "live-map-one"
+    assert "phase-match" in matches.list_phase_ids(
+        phase="prematch", as_of=base + timedelta(seconds=30), limit=100
+    )
+    assert "phase-match" in {
+        match.raybet_match_id
+        for match in matches.list(
+            limit=100,
+            offset=0,
+            status="prematch",
+            as_of=base + timedelta(seconds=30),
+        )
+    }
+    assert "phase-match" in matches.list_phase_ids(
+        phase="live", as_of=as_of, limit=100
+    )
 
 
 @pytest.mark.postgres
@@ -656,6 +920,8 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
             3,
             "2",
             1,
+            "live",
+            1,
             base,
         )
     )
@@ -733,8 +999,26 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
         actor="operator",
         captured_at=base + timedelta(seconds=20),
     )
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name) VALUES (2, 'Dire')
+                ON CONFLICT (team_id) DO NOTHING
+                """
+            )
+        )
+    identities = TeamIdentityRepository(factory)
+    identities.record(
+        ProviderTeamIdentity(None, 1, 1, 101, 1001, "manual", base),
+        created_by="operator",
+    )
+    identities.record(
+        ProviderTeamIdentity(None, 2, 2, 202, 1002, "manual", base),
+        created_by="operator",
+    )
     builder = LiveMatchContextBuilder(
-        matches, odds, drafts, game_states, vision, streams
+        matches, odds, drafts, game_states, vision, streams, identities
     )
 
     before_manual = builder.build(
@@ -950,6 +1234,25 @@ def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
                 """
             )
         )
+    mapping_repository = TeamIdentityRepository(
+        create_session_factory(adopted_engine)
+    )
+    mapping_repository.record(
+        ProviderTeamIdentity(
+            None, 7101, 11, 7101, 17101, "manual", observed_at
+        ),
+        created_by="operator",
+    )
+    mapping_repository.record(
+        ProviderTeamIdentity(
+            None, 7202, 22, 7202, 17202, "manual", observed_at
+        ),
+        created_by="operator",
+    )
+    team_pair = mapping_repository.latest_pair_for_raybet(
+        11, 22, as_of=observed_at
+    )
+    assert team_pair is not None
     identity = repository.resolve_opendota_identity(
         MatchSummary(
             "postmatch-strategy",
@@ -962,14 +1265,15 @@ def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
             observed_at,
             11,
             22,
-        )
+        ),
+        team_pair,
     )
     assert identity is not None
     core = repository.insert_core_match(
         OpenDotaMatchObservation(
             9001,
-            identity.team_one_id,
-            identity.team_two_id,
+            identity.opendota_team_one_id,
+            identity.opendota_team_two_id,
             identity.league_id,
             int(observed_at.timestamp()),
             True,
@@ -988,8 +1292,8 @@ def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
         repository.insert_core_match(
             OpenDotaMatchObservation(
                 9001,
-                identity.team_one_id,
-                identity.team_two_id,
+                identity.opendota_team_one_id,
+                identity.opendota_team_two_id,
                 identity.league_id,
                 int(observed_at.timestamp()),
                 True,
@@ -1142,16 +1446,23 @@ def test_match_map_detail_reads_causal_odds_and_safe_stream_status(
     StreamRepository(create_session_factory(adopted_engine)).record(
         StreamStatus("match-1", True, "raybet", observed_at)
     )
-    with adopted_engine.begin() as connection:
-        connection.execute(
-            text(
-                """
-                UPDATE raybet_matches
-                SET raw_json = '{"current_map": 1}'
-                WHERE raybet_match_id = 'match-1'
-                """
-            )
+    MatchRepository(create_session_factory(adopted_engine)).upsert_observation(
+        RayBetMatchObservation(
+            "match-1",
+            "The International",
+            "Radiant",
+            "Dire",
+            1,
+            2,
+            datetime(2026, 8, 1, 13, tzinfo=UTC),
+            3,
+            "2",
+            1,
+            "live",
+            1,
+            observed_at,
         )
+    )
 
     with TestClient(create_app()) as client:
         response = client.get(

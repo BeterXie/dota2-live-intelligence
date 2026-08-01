@@ -21,8 +21,8 @@ class CoreMapResult:
 
 @dataclass(frozen=True, slots=True)
 class OpenDotaIdentity:
-    team_one_id: int
-    team_two_id: int
+    opendota_team_one_id: int
+    opendota_team_two_id: int
     league_id: int
 
 

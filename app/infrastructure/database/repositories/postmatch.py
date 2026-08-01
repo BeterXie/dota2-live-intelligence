@@ -21,6 +21,7 @@ from app.domain.postmatch import (
     ReplayRecommendation,
     StrategyEvaluation,
 )
+from app.domain.teams import ProviderTeamPair
 from app.infrastructure.database.repositories._mapping import utc_datetime
 from app.infrastructure.database.session import SessionFactory, session_scope
 
@@ -51,12 +52,14 @@ class PostmatchRepository:
                 (str(row["raybet_match_id"]), int(row["map_number"])) for row in rows
             )
 
-    def resolve_opendota_identity(self, match: MatchSummary) -> OpenDotaIdentity | None:
+    def resolve_opendota_identity(
+        self, match: MatchSummary, teams: ProviderTeamPair
+    ) -> OpenDotaIdentity | None:
         if match.tournament is None:
             return None
+        team_one = teams.team_one.opendota_team_id
+        team_two = teams.team_two.opendota_team_id
         with self._session_factory() as session:
-            team_one = _unique_team_id(session, match.team_one)
-            team_two = _unique_team_id(session, match.team_two)
             league = _unique_league_id(session, match.tournament)
         if None in {team_one, team_two, league} or team_one == team_two:
             return None
@@ -198,7 +201,10 @@ class PostmatchRepository:
         )
 
     def find_exact_core_result(
-        self, match: MatchSummary, draft: DraftVersion
+        self,
+        match: MatchSummary,
+        draft: DraftVersion,
+        teams: ProviderTeamPair,
     ) -> CoreMapResult | None:
         if match.scheduled_at is None or match.tournament is None:
             return None
@@ -207,13 +213,27 @@ class PostmatchRepository:
         }
         dire_heroes = {slot.hero_id for slot in draft.slots if slot.side == "dire"}
         radiant_team = next(
-            iter({slot.team_id for slot in draft.slots if slot.side == "radiant"})
+            iter(
+                {
+                    slot.canonical_team_id
+                    for slot in draft.slots
+                    if slot.side == "radiant"
+                }
+            )
         )
-        if radiant_team == match.team_one_id:
-            expected_names = (match.team_one, match.team_two)
-        elif radiant_team == match.team_two_id:
-            expected_names = (match.team_two, match.team_one)
+        if radiant_team == teams.team_one.canonical_team_id:
+            expected_team_ids = (
+                teams.team_one.opendota_team_id,
+                teams.team_two.opendota_team_id,
+            )
+        elif radiant_team == teams.team_two.canonical_team_id:
+            expected_team_ids = (
+                teams.team_two.opendota_team_id,
+                teams.team_one.opendota_team_id,
+            )
         else:
+            return None
+        if None in expected_team_ids:
             return None
         with self._session_factory() as session:
             rows = tuple(
@@ -224,7 +244,6 @@ class PostmatchRepository:
                                match.dire_team_id, match.leagueid, match.start_time,
                                match.radiant_win, match.duration,
                                match.radiant_score, match.dire_score, match.fetched_at,
-                               radiant.name AS radiant_name, dire.name AS dire_name,
                                league.name AS league_name,
                                array_agg(player.hero_id)
                                  FILTER (WHERE player.is_radiant) AS radiant_heroes,
@@ -232,28 +251,27 @@ class PostmatchRepository:
                                  FILTER (WHERE NOT player.is_radiant) AS dire_heroes
                         FROM matches AS match
                         JOIN match_players AS player ON player.match_id = match.match_id
-                        LEFT JOIN teams AS radiant
-                          ON radiant.team_id = match.radiant_team_id
-                        LEFT JOIN teams AS dire ON dire.team_id = match.dire_team_id
                         LEFT JOIN leagues AS league ON league.leagueid = match.leagueid
                         WHERE match.start_time BETWEEN :start_min AND :start_max
+                          AND match.radiant_team_id = :radiant_team_id
+                          AND match.dire_team_id = :dire_team_id
                           AND match.radiant_win IS NOT NULL
-                        GROUP BY match.match_id, radiant.name, dire.name, league.name
+                        GROUP BY match.match_id, league.name
                         HAVING COUNT(DISTINCT player.hero_id) = 10
                         """
                     ),
                     {
                         "start_min": int(match.scheduled_at.timestamp()) - 21600,
                         "start_max": int(match.scheduled_at.timestamp()) + 21600,
+                        "radiant_team_id": expected_team_ids[0],
+                        "dire_team_id": expected_team_ids[1],
                     },
                 ).mappings()
             )
         exact = [
             row
             for row in rows
-            if _name(row["radiant_name"]) == _name(expected_names[0])
-            and _name(row["dire_name"]) == _name(expected_names[1])
-            and _name(row["league_name"]) == _name(match.tournament)
+            if _name(row["league_name"]) == _name(match.tournament)
             and set(row["radiant_heroes"] or ()) == radiant_heroes
             and set(row["dire_heroes"] or ()) == dire_heroes
         ]

@@ -36,6 +36,7 @@ class LatestOddsResponse(BaseModel):
     period: str
     observed_at: datetime
     source: Literal["raybet"]
+    phase: Literal["prematch", "live"]
     freshness_seconds: int
     outcomes: tuple[OddsOutcomeResponse, ...]
 
@@ -58,6 +59,7 @@ class MatchResponse(BaseModel):
     scheduled_at: datetime | None
     best_of: int | None
     status: str | None
+    phase: Literal["prematch", "live"]
     updated_at: datetime
     source: Literal["raybet"]
     latest_odds: LatestOddsResponse | None
@@ -115,6 +117,7 @@ def _item_response(item: MatchListItem) -> MatchResponse:
             period=group.period,
             observed_at=group.observed_at,
             source="raybet",
+            phase=item.latest_odds.phase,
             freshness_seconds=item.latest_odds.freshness_seconds,
             outcomes=tuple(
                 OddsOutcomeResponse(
@@ -135,6 +138,7 @@ def _item_response(item: MatchListItem) -> MatchResponse:
         scheduled_at=match.scheduled_at,
         best_of=match.best_of,
         status=match.status,
+        phase=match.phase,
         updated_at=match.updated_at,
         source="raybet",
         latest_odds=latest_odds,

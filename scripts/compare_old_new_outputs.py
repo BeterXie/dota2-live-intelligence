@@ -15,6 +15,7 @@ from app.infrastructure.database.repositories import (
     RoshAnalysisRepository,
     StrategyRecommendationRepository,
     StreamRepository,
+    TeamIdentityRepository,
     VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import assert_runtime_schema
@@ -51,7 +52,14 @@ def run(arguments: argparse.Namespace) -> int:
         streams = StreamRepository(factory)
         rosh = RoshAnalysisRepository(factory)
         context = LiveMatchContextBuilder(
-            matches, odds, drafts, game_states, vision, streams, rosh
+            matches,
+            odds,
+            drafts,
+            game_states,
+            vision,
+            streams,
+            TeamIdentityRepository(factory),
+            rosh,
         ).build(arguments.match_id, arguments.map_number, as_of=arguments.as_of)
         recommendation = StrategyRecommendationRepository(factory).latest(
             arguments.match_id, arguments.map_number, as_of=arguments.as_of

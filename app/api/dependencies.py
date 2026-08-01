@@ -12,6 +12,7 @@ from app.services.matches import MatchService
 from app.services.replay import ReplayService
 from app.services.rosh import RoshAnalysisService
 from app.services.strategy import StrategyService
+from app.services.team_identities import TeamIdentityService
 
 
 def get_match_service(request: Request) -> MatchService:
@@ -61,6 +62,13 @@ def get_replay_service(request: Request) -> ReplayService:
     if configured is None:
         raise RuntimeError("replay service was not initialized")
     return cast(ReplayService, configured)
+
+
+def get_team_identity_service(request: Request) -> TeamIdentityService:
+    configured = getattr(request.app.state, "team_identity_service", None)
+    if configured is None:
+        raise RuntimeError("team identity service was not initialized")
+    return cast(TeamIdentityService, configured)
 
 
 def require_loopback(request: Request) -> None:

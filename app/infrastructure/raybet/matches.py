@@ -115,12 +115,15 @@ def _teams(
 def normalize_match(
     value: object,
     *,
+    match_type: int,
     observed_at: datetime,
 ) -> RayBetMatchObservation:
     if observed_at.utcoffset() is None:
         raise ValueError("observed_at must be timezone-aware")
     if not isinstance(value, Mapping):
         raise MatchNormalizationError("raybet_match_not_object")
+    if match_type not in {1, 2, 3}:
+        raise MatchNormalizationError("raybet_match_type_invalid")
     match_id = str(value.get("id") or "")
     if not match_id.isdigit():
         raise MatchNormalizationError("raybet_match_id_invalid")
@@ -142,11 +145,13 @@ def normalize_match(
         tournament=tournament,
         team_one=team_one[1],
         team_two=team_two[1],
-        team_one_id=team_one[0],
-        team_two_id=team_two[0],
+        raybet_team_one_id=team_one[0],
+        raybet_team_two_id=team_two[0],
         scheduled_at=_scheduled_at(value.get("start_time")),
         best_of=best_of,
         status=status,
         current_map=_current_map(value, best_of),
+        phase="prematch" if match_type == 3 else "live",
+        raybet_match_type=match_type,
         observed_at=observed_at.astimezone(UTC),
     )

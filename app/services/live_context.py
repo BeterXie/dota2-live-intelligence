@@ -15,6 +15,7 @@ from app.domain.matches import StoredMatchDetail
 from app.domain.odds import OddsGroup
 from app.domain.rosh import RoshAnalysis
 from app.domain.streams import StreamStatus
+from app.domain.teams import ProviderTeamPair
 from app.domain.vision import VisionObservation
 
 ODDS_FRESHNESS_SECONDS = 120
@@ -67,6 +68,16 @@ class ContextRoshReader(Protocol):
     ) -> RoshAnalysis | None: ...
 
 
+class ContextTeamIdentityReader(Protocol):
+    def latest_pair_for_raybet(
+        self,
+        raybet_team_one_id: int,
+        raybet_team_two_id: int,
+        *,
+        as_of: datetime,
+    ) -> ProviderTeamPair | None: ...
+
+
 class ContextMatchNotFoundError(LookupError):
     pass
 
@@ -80,6 +91,7 @@ class LiveMatchContextBuilder:
         manual_states: ContextManualStateReader,
         vision: ContextVisionReader,
         streams: ContextStreamReader,
+        teams: ContextTeamIdentityReader,
         rosh: ContextRoshReader | None = None,
     ) -> None:
         self._matches = matches
@@ -88,6 +100,7 @@ class LiveMatchContextBuilder:
         self._manual_states = manual_states
         self._vision = vision
         self._streams = streams
+        self._teams = teams
         self._rosh = rosh
 
     def build(
@@ -104,6 +117,7 @@ class LiveMatchContextBuilder:
             raise ContextMatchNotFoundError(match_id)
         if stored.match.best_of is not None and map_number > stored.match.best_of:
             raise ValueError("context.map_not_in_series")
+        team_pair = self._team_pair(stored, as_of=effective)
         odds = self._odds.latest_complete_group_for_period(
             match_id, period=f"map_{map_number}", as_of=effective
         )
@@ -122,11 +136,19 @@ class LiveMatchContextBuilder:
             else None
         )
         readiness = self._readiness(
-            stored, odds, draft, game_state, stream, rosh, as_of=effective
+            stored,
+            team_pair,
+            odds,
+            draft,
+            game_state,
+            stream,
+            rosh,
+            as_of=effective,
         )
         return LiveMatchContext(
             match=stored.match,
             map_number=map_number,
+            teams=team_pair,
             draft=draft,
             game_state=game_state,
             odds=odds,
@@ -134,10 +156,19 @@ class LiveMatchContextBuilder:
             stream=stream,
             readiness=readiness,
             input_references=self._references(
-                stored, odds, draft, game_state, stream, rosh
+                stored, team_pair, odds, draft, game_state, stream, rosh
             ),
             as_of=effective,
         )
+
+    def _team_pair(
+        self, stored: StoredMatchDetail, *, as_of: datetime
+    ) -> ProviderTeamPair | None:
+        team_one = stored.match.raybet_team_one_id
+        team_two = stored.match.raybet_team_two_id
+        if team_one is None or team_two is None:
+            return None
+        return self._teams.latest_pair_for_raybet(team_one, team_two, as_of=as_of)
 
     @staticmethod
     def _game_state(
@@ -180,6 +211,7 @@ class LiveMatchContextBuilder:
     @staticmethod
     def _readiness(
         stored: StoredMatchDetail,
+        teams: ProviderTeamPair | None,
         odds: OddsGroup | None,
         draft: DraftVersion | None,
         game_state: GameStateContext | None,
@@ -197,6 +229,16 @@ class LiveMatchContextBuilder:
         ):
             match_state = "blocked"
             blockers.append("match.core_fields_missing")
+        teams_state = "ready"
+        if (
+            stored.match.raybet_team_one_id is None
+            or stored.match.raybet_team_two_id is None
+        ):
+            teams_state = "missing"
+            blockers.append("team.raybet_identity_missing")
+        elif teams is None:
+            teams_state = "missing"
+            blockers.append("team.provider_mapping_missing")
         odds_state = "missing"
         if odds is None:
             blockers.append("odds.complete_group_missing")
@@ -208,6 +250,15 @@ class LiveMatchContextBuilder:
         draft_state = "ready" if draft is not None else "missing"
         if draft is None:
             blockers.append("draft.locked_missing")
+        elif teams is not None:
+            draft_team_ids = {slot.canonical_team_id for slot in draft.slots}
+            mapped_team_ids = {
+                teams.team_one.canonical_team_id,
+                teams.team_two.canonical_team_id,
+            }
+            if draft_team_ids != mapped_team_ids:
+                draft_state = "blocked"
+                blockers.append("draft.team_mapping_conflict")
         game_state_readiness = "missing"
         if game_state is None:
             blockers.append("game_state.accepted_missing")
@@ -234,6 +285,7 @@ class LiveMatchContextBuilder:
             blockers.append("rosh.analysis_missing")
         return ContextReadiness(
             match=match_state,
+            teams=teams_state,
             odds=odds_state,
             stream=stream_state,
             draft=draft_state,
@@ -246,6 +298,7 @@ class LiveMatchContextBuilder:
     @staticmethod
     def _references(
         stored: StoredMatchDetail,
+        teams: ProviderTeamPair | None,
         odds: OddsGroup | None,
         draft: DraftVersion | None,
         game_state: GameStateContext | None,
@@ -254,9 +307,20 @@ class LiveMatchContextBuilder:
     ) -> tuple[InputReference, ...]:
         references = [
             InputReference(
-                "match", stored.match.raybet_match_id, stored.match.updated_at
+                "match",
+                f"match_state_snapshots_v2:{stored.match.snapshot_id}",
+                stored.match.updated_at,
             )
         ]
+        if teams is not None:
+            for identity in (teams.team_one, teams.team_two):
+                references.append(
+                    InputReference(
+                        "team_identity",
+                        f"team_identity_mappings_v2:{identity.mapping_id}",
+                        identity.observed_at,
+                    )
+                )
         if odds is not None:
             references.append(
                 InputReference(

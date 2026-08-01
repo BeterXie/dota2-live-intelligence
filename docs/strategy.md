@@ -2,6 +2,8 @@
 
 The implemented deterministic version is `live-strategy/1.0.0`. It consumes one immutable, persisted, causal `LiveMatchContext`; neither rules nor aggregation call external services. Recommendations are append-only and replayable from their context references and hash.
 
+This version is intentionally observation-only. `consider_bet` is retained in the persistence contract for a future calibrated strategy version, but `live-strategy/1.0.0` cannot emit it. Pre-match odds are collected for operator context and phase correlation only; they never substitute for a live quote or enter the live strategy context.
+
 ## Rules
 
 - `OddsValueRule` validates the complete market group and computes normalized no-vig market probabilities. Without a calibrated model it emits `strategy.model_probability_unavailable` and never manufactures model probability, edge, or minimum price.
@@ -12,6 +14,7 @@ The implemented deterministic version is `live-strategy/1.0.0`. It consumes one 
 ## Aggregation
 
 - any readiness blocker produces `no_action` with high risk;
+- missing or conflicting canonical-to-RayBet team mapping produces a readiness blocker before price-side selection;
 - conflicting non-neutral directions produce `avoid` with high risk;
 - an aligned direction produces `observe`, because this version has no calibrated model/value edge;
 - no direction produces `no_action` with low risk.

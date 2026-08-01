@@ -2,6 +2,8 @@ from app.infrastructure.raybet.backoff import ExponentialBackoff
 from app.infrastructure.raybet.client import (
     DEFAULT_RAYBET_BASE_URL,
     LIVE_MATCH_TYPES,
+    OPEN_MATCH_TYPES,
+    PREMATCH_MATCH_TYPES,
     RayBetClient,
     RayBetClientError,
     RayBetMatchPage,
@@ -19,6 +21,8 @@ from app.infrastructure.raybet.odds import (
 __all__ = [
     "DEFAULT_RAYBET_BASE_URL",
     "LIVE_MATCH_TYPES",
+    "OPEN_MATCH_TYPES",
+    "PREMATCH_MATCH_TYPES",
     "ExponentialBackoff",
     "MatchNormalizationError",
     "OddsNormalizationError",

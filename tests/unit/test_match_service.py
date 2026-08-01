@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -158,3 +159,17 @@ def test_match_detail_rejects_map_outside_series() -> None:
 
     with pytest.raises(MatchMapNotFoundError):
         service.get_match("match-1", map_number=4, as_of=AS_OF)
+
+
+def test_prematch_list_uses_only_isolated_prematch_odds() -> None:
+    match = replace(_match(), status="1", phase="prematch")
+    prematch = FakeOdds(_group(AS_OF - timedelta(seconds=30)))
+    page = MatchService(
+        FakeMatches(match),
+        FakeOdds(None),
+        prematch_odds=prematch,
+    ).list_matches(limit=20, offset=0, status="prematch", as_of=AS_OF)
+
+    latest = page.items[0].latest_odds
+    assert latest is not None and latest.phase == "prematch"
+    assert prematch.as_of == AS_OF
