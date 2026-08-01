@@ -22,3 +22,26 @@ class MatchSummary:
             value = getattr(self, field_name)
             if value is not None and value.utcoffset() is None:
                 raise ValueError(f"{field_name} must be timezone-aware")
+
+
+@dataclass(frozen=True, slots=True)
+class RayBetMatchObservation:
+    """One normalized, public-safe RayBet match-list observation."""
+
+    raybet_match_id: str
+    tournament: str | None
+    team_one: str
+    team_two: str
+    team_one_id: int | None
+    team_two_id: int | None
+    scheduled_at: datetime | None
+    best_of: int | None
+    status: str
+    current_map: int | None
+    observed_at: datetime
+
+    def __post_init__(self) -> None:
+        for field_name in ("scheduled_at", "observed_at"):
+            value = getattr(self, field_name)
+            if value is not None and value.utcoffset() is None:
+                raise ValueError(f"{field_name} must be timezone-aware")

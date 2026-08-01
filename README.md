@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation is the first migration slice: PostgreSQL-only configuration, isolated Alembic adoption, schema inventory and fail-closed preflight, narrow read repositories, `GET /api/matches`, and a minimal React live-match list. Collectors and the rest of the live decision pipeline are not implemented yet.
+The current implementation includes the first migration slice plus standalone RayBet match and live-odds collectors. Collectors normalize and persist observations before any downstream evaluation; no strategy or order path is invoked.
 
 ## Runtime authority and safety
 
@@ -69,6 +69,32 @@ GET /api/matches?status=live&limit=50&offset=0&as_of=<UTC timestamp>
 
 It returns paginated RayBet match summaries, the latest complete odds group available at `as_of`, source/freshness metadata, and readiness blockers.
 
+## RayBet collectors
+
+Run one safe collection cycle first:
+
+```powershell
+& $python -m workers.match_collector --once
+if ($LASTEXITCODE -ne 0) { throw "Match Collector failed with exit code $LASTEXITCODE" }
+
+& $python -m workers.odds_collector --once
+if ($LASTEXITCODE -ne 0) { throw "Odds Collector failed with exit code $LASTEXITCODE" }
+```
+
+Run continuous workers as separate deployment processes:
+
+```powershell
+& $python -m workers.match_collector --interval 30
+if ($LASTEXITCODE -ne 0) { throw "Match Collector exited with code $LASTEXITCODE" }
+
+& $python -m workers.odds_collector --interval 8
+if ($LASTEXITCODE -ne 0) { throw "Odds Collector exited with code $LASTEXITCODE" }
+```
+
+The Match Collector reads RayBet match types 3, 1, and 2. The Odds Collector reads only matches already stored with a live status, so pre-match transport is not presented as live odds. Both workers run database preflight before collection, isolate request/match failures, use bounded in-memory backoff, and emit JSON logs without payloads or credentials.
+
+The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never collected or persisted.
+
 ## Frontend setup
 
 Keep the API running, then use a second PowerShell 7 session from the repository root:
@@ -90,10 +116,10 @@ Vite serves the UI at `http://127.0.0.1:5173` and proxies `/api` to the loopback
 Backend:
 
 ```powershell
-& $python -m ruff check app migrations scripts tests
+& $python -m ruff check app migrations scripts tests workers
 if ($LASTEXITCODE -ne 0) { throw "ruff failed with exit code $LASTEXITCODE" }
 
-& $python -m mypy app scripts
+& $python -m mypy app scripts workers
 if ($LASTEXITCODE -ne 0) { throw "mypy failed with exit code $LASTEXITCODE" }
 
 & $python -m pytest -q -m 'not postgres'
@@ -130,13 +156,13 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- There is no RayBet collector, odds collector, stream resolver, Vision worker, strategy worker, or post-match worker.
+- There is no stream resolver, Vision worker, strategy worker, or post-match worker.
 - The only HTTP business route is the read-only match list. Match detail, manual draft/state input, R.O.S.H., strategy, replay, and component-health routes are absent.
 - The React UI is limited to the live-match list and a non-interactive detail shell.
 - The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
-The next direct migration step is the stage 2 RayBet match collector, followed by the odds collector and process-local stream resolver.
+The next direct migration step is the stage 2 process-local stream resolver, followed by the match-detail API and UI data-state expansion.
 
 ## Documentation
 

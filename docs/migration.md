@@ -2,7 +2,7 @@
 
 This repository is the new independent `dota2-live-intelligence` project. The legacy `dota2-predictor` repository and its PostgreSQL data remain in place as historical implementation and rollback reference. This project is not a trimmed copy of the legacy runtime.
 
-## Implemented first slice
+## Implemented slices
 
 - Python 3.11 project and React/TypeScript/Vite application skeletons;
 - PostgreSQL-only `DATABASE_URL` validation and engine/session boundaries;
@@ -12,12 +12,13 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - causal, paginated `GET /api/matches` with complete-odds freshness/readiness;
 - minimal operator UI for the live-match list and detail placeholder;
 - backend lint/type/unit/PostgreSQL CI, frontend test/build CI, and secret scanning.
+- standalone RayBet Match Collector with paginated match-type discovery, strict head-to-head normalization, safe evidence, idempotent causal upsert, `--once`, explicit polling, and bounded request backoff;
+- standalone live Odds Collector with per-match isolation, supported complete-group validation, source/receipt times, atomic idempotent writes, `--once`, and explicit live polling.
 
-This slice reads adopted business data. It does not replace existing collectors or make the new project the sole database writer.
+The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- RayBet match and odds collectors;
 - process-local stream resolution;
 - match/map detail APIs;
 - manual draft and game-state correction workflows;
@@ -40,4 +41,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Continue migration stage 2 by implementing the RayBet match collector against the existing `raybet_matches` contract, with idempotent writes, per-match error isolation, safe logs, `--once` support, and focused PostgreSQL integration coverage. Then add the odds collector and process-local stream resolver before expanding the UI beyond its current shell.
+Continue migration stage 2 with the process-local stream resolver. Signed or short-lived URLs must remain memory-only, while PostgreSQL stores only safe availability metadata. Then add match detail/data-state APIs before expanding the UI beyond its current shell.

@@ -29,8 +29,8 @@ The preflight requires compatible columns in these existing tables:
 | `matches` | `match_id`, `radiant_team_id`, `dire_team_id`, `start_time` |
 | `teams` | `team_id`, `name`, `tag`, `logo_url` |
 | `heroes` | `hero_id`, `localized_name`, `primary_attr`, `attack_type`, `roles` |
-| `raybet_matches` | `raybet_match_id`, `tournament`, `team_one`, `team_two`, `scheduled_at`, `best_of`, `status`, `updated_at` |
-| `odds_snapshots` | `id`, `raybet_match_id`, `odds_group_id`, `received_at`, `price`, `market_type`, `period`, `side`, `outcome_key`, `status`, `supported` |
+| `raybet_matches` | `raybet_match_id`, `tournament`, `team_one`, `team_two`, `scheduled_at`, `best_of`, `status`, `live_url`, `raw_json`, `updated_at` |
+| `odds_snapshots` | `id`, `raybet_match_id`, `odds_id`, `odds_group_id`, `received_at`, `price`, `status`, `market_type`, `period`, `side`, `line`, `outcome_key`, `supported`, `last_update`, `raw_json` |
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
 | `live_game_snapshots` | `snapshot_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `source`, `captured_at` |
 
@@ -43,6 +43,7 @@ The check also requires:
 - the existing `public.live_text_timestamp_utc(value text)` compatibility function used to read legacy text timestamps as UTC-aware values;
 - `live_draft_mappings_append_only` on `live_draft_mappings`;
 - `live_game_snapshots_append_only` on `live_game_snapshots`;
+- a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
 - `dli_alembic_version` at `0001_adopt_existing_postgres` for runtime readiness.
 
@@ -53,7 +54,17 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `MatchRepository` reads `raybet_matches` with bounded pagination, an explicit `as_of` cutoff, and a `live` compatibility filter that accepts the legacy RayBet status `2` without exposing that transport detail to the UI.
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
-- The current API has no normal business write path. Only Alembic writes the independent DLI revision record.
+- `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
+- `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
+- The API remains read-only; collector writes stay in standalone worker processes.
+
+## Reused-table collector compatibility
+
+The legacy definitions and write paths were checked in the old migration, `live_betting/storage.py`, and `live_betting/monitor.py`. Legacy readers in monitoring, strict mapping, Vision team-side lookup, and stream scripts also consume parts of `raybet_matches.raw_json`.
+
+For rows touched by the new Match Collector, `raw_json` is deliberately replaced by a versioned minimal document containing match identity, schedule, BO/status, current map when explicit, and the exact two-team order. It is not a full upstream payload. Existing `live_url` values are not updated on conflict, while new rows use `NULL`; stream capability ownership remains outside these collectors. The Odds Collector likewise stores only odds/group IDs and normalized source time as row evidence.
+
+Do not run the legacy and DLI Match/Odds writers concurrently. Consumers that require fields outside the minimal documents must remain on the legacy writer until migrated to a narrow repository or the future process-local stream resolver.
 
 The application never exposes a database connection to route or frontend code. SQL uses bound parameters or SQLAlchemy expressions.
 

@@ -51,20 +51,26 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "scheduled_at": Text,
         "best_of": Integer,
         "status": Text,
+        "live_url": Text,
+        "raw_json": Text,
         "updated_at": Text,
     },
     "odds_snapshots": {
         "id": BigInteger,
         "raybet_match_id": Text,
+        "odds_id": Text,
         "odds_group_id": Text,
         "received_at": Text,
         "price": Float,
+        "status": Text,
         "market_type": Text,
         "period": Text,
         "side": Text,
+        "line": Float,
         "outcome_key": Text,
-        "status": Text,
         "supported": SmallInteger,
+        "last_update": Text,
+        "raw_json": Text,
     },
     "live_draft_mappings": {
         "raybet_match_id": Text,
@@ -92,6 +98,11 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
 APPEND_ONLY_TRIGGERS = {
     "live_draft_mappings": "live_draft_mappings_append_only",
     "live_game_snapshots": "live_game_snapshots_append_only",
+}
+REQUIRED_UNIQUE_CONSTRAINTS = {
+    "odds_snapshots": frozenset(
+        {"raybet_match_id", "odds_id", "received_at"}
+    ),
 }
 
 
@@ -293,6 +304,28 @@ def run_preflight(
                     not missing and not incompatible,
                     f"required columns for {table_name} are compatible",
                     {"missing": missing, "incompatible": incompatible},
+                )
+            )
+
+        for table_name, required_unique_columns in (
+            REQUIRED_UNIQUE_CONSTRAINTS.items()
+        ):
+            unique_column_sets: set[frozenset[str]] = set()
+            if table_name in table_names:
+                reflected_constraints = inspector.get_unique_constraints(
+                    table_name, schema="public"
+                )
+                unique_column_sets = {
+                    frozenset(str(column) for column in constraint["column_names"])
+                    for constraint in reflected_constraints
+                    if constraint.get("column_names")
+                }
+            checks.append(
+                _check(
+                    f"schema.unique.{table_name}",
+                    required_unique_columns in unique_column_sets,
+                    f"idempotency constraint for {table_name} is installed",
+                    {"required_columns": sorted(required_unique_columns)},
                 )
             )
 

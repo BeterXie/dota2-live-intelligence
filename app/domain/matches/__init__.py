@@ -1,3 +1,3 @@
-from app.domain.matches.models import MatchSummary
+from app.domain.matches.models import MatchSummary, RayBetMatchObservation
 
-__all__ = ["MatchSummary"]
+__all__ = ["MatchSummary", "RayBetMatchObservation"]

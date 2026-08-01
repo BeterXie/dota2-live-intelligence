@@ -2,12 +2,14 @@
 
 ## Current processes
 
-Only two developer processes exist in this slice:
+Four independent developer processes are available in this slice:
 
 - `python -m app.main`: loopback FastAPI service on port 8000;
 - `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
+- `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
+- `python -m workers.odds_collector`: complete live-odds group collection and persistence.
 
-There is no collector, Vision, strategy, post-match worker, Python supervisor, worker heartbeat, or component-health endpoint yet. Do not create process controls in the API.
+There is no stream resolver, Vision, strategy, post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint yet. Do not create process controls in the API.
 
 `docker-compose.yml` currently defines only `postgres-integration` under the `integration` profile. It is a disposable PostgreSQL management connection for integration tests, not the existing runtime database and not a production deployment definition. API and frontend container images do not exist in this slice.
 
@@ -19,6 +21,7 @@ There is no collector, Vision, strategy, post-match worker, Python supervisor, w
 4. Run migration readiness verification.
 5. Start the API. The API repeats runtime preflight and fails before serving if readiness no longer holds.
 6. Start Vite for the current operator UI.
+7. After the legacy Match/Odds writer is intentionally stopped, run each collector once and then start each as its own supervised deployment process.
 
 The commands are listed in the repository [README](../README.md).
 
@@ -28,12 +31,15 @@ Startup is blocked when the database is not PostgreSQL, is read-only, lacks requ
 
 Inventory and readiness scripts emit one JSON document to standard output and return nonzero on failure. Treat that nonzero status as a deployment stop; do not bypass it with an Alembic stamp.
 
+Both collectors support `--once`, explicit intervals, request timeouts, page/match limits, and bounded backoff. Defaults are documented in `.env.template`. The Match Collector fetches match metadata only; the Odds Collector selects live match IDs from PostgreSQL, fetches odds independently per match, and never triggers strategy.
+
 ## Recovery
 
 - If preflight reports schema incompatibility, stop and inspect its failed check codes. Do not mutate legacy tables speculatively.
 - If it reports an active writer, identify and intentionally stop the legacy writer before retrying.
 - If the API cannot connect, correct `DATABASE_URL`; do not add SQLite fallback.
 - If the UI cannot load matches, confirm the loopback API is running and inspect the API response. The UI does not contain a database URL or direct database access.
-- The current application has no collector or business write loop to restart. Process supervision for future workers belongs to Docker, systemd, or the deployment platform.
+- If a collector cycle is degraded, use its safe JSON `error_code`, match ID, and backoff fields. Full exceptions and upstream responses are intentionally absent.
+- Process supervision belongs to Docker, systemd, or the deployment platform; do not start or restart collectors through FastAPI.
 
 Logs, screenshots, test reports, database dumps, signed stream URLs, cookies, tokens, and raw upstream payloads must not be committed. The current configuration contains no upstream credential or real-money wagering setting.

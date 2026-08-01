@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine, make_url
 
 from app.api import create_app
+from app.domain.matches import RayBetMatchObservation
+from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     HeroRepository,
@@ -152,7 +155,9 @@ def _create_legacy_contract(engine: Engine) -> None:
             outcome_key text NOT NULL,
             supported smallint NOT NULL,
             last_update text,
-            raw_json text NOT NULL
+            raw_json text NOT NULL,
+            CONSTRAINT uq_odds_snapshots_observation
+                UNIQUE (raybet_match_id, odds_id, received_at)
         )
         """,
         """
@@ -316,6 +321,151 @@ def test_repositories_read_reused_match_team_hero_and_complete_odds(
 
 
 @pytest.mark.postgres
+def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
+    adopted_engine: Engine,
+) -> None:
+    repository = MatchRepository(create_session_factory(adopted_engine))
+    newest = RayBetMatchObservation(
+        raybet_match_id="2001",
+        tournament="New Cup",
+        team_one="One",
+        team_two="Two",
+        team_one_id=11,
+        team_two_id=22,
+        scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
+        best_of=3,
+        status="2",
+        current_map=1,
+        observed_at=datetime(2026, 8, 1, 12, 0, 10, tzinfo=UTC),
+    )
+    stale = RayBetMatchObservation(
+        raybet_match_id="2001",
+        tournament="Old Cup",
+        team_one="Wrong One",
+        team_two="Wrong Two",
+        team_one_id=33,
+        team_two_id=44,
+        scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
+        best_of=3,
+        status="1",
+        current_map=None,
+        observed_at=datetime(2026, 8, 1, 12, 0, tzinfo=UTC),
+    )
+
+    assert repository.upsert_observation(newest)
+    assert not repository.upsert_observation(newest)
+    assert not repository.upsert_observation(stale)
+
+    with adopted_engine.connect() as connection:
+        row = connection.execute(
+            text(
+                """
+                SELECT tournament, team_one, status, live_url, raw_json, updated_at
+                FROM raybet_matches
+                WHERE raybet_match_id = '2001'
+                """
+            )
+        ).mappings().one()
+        count = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM raybet_matches WHERE raybet_match_id = '2001'"
+            )
+        ).scalar_one()
+        legacy_revision = connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+
+    metadata = json.loads(row["raw_json"])
+    assert count == 1
+    assert (row["tournament"], row["team_one"], row["status"]) == (
+        "New Cup",
+        "One",
+        "2",
+    )
+    assert row["live_url"] is None
+    assert metadata["schema"] == "dli_raybet_match_v1"
+    assert set(metadata) == {
+        "schema",
+        "id",
+        "game_id",
+        "tournament_name",
+        "start_time",
+        "round",
+        "status",
+        "current_map",
+        "team",
+    }
+    assert legacy_revision == "20260801_0020"
+
+
+@pytest.mark.postgres
+def test_odds_collector_writes_complete_group_idempotently_with_safe_evidence(
+    adopted_engine: Engine,
+) -> None:
+    repository = OddsRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 12, 2, tzinfo=UTC)
+    group = CollectedOddsGroup(
+        raybet_match_id="match-1",
+        odds_group_id="winner-map-2",
+        market_type="winner",
+        period="map_2",
+        observed_at=observed_at,
+        outcomes=(
+            CollectedOddsOutcome(
+                odds_id="map-2-one",
+                side="team_one",
+                line=None,
+                outcome_key="team_one",
+                price=1.75,
+                status="1",
+                source_observed_at=datetime(2026, 8, 1, 12, 1, 59, tzinfo=UTC),
+            ),
+            CollectedOddsOutcome(
+                odds_id="map-2-two",
+                side="team_two",
+                line=None,
+                outcome_key="team_two",
+                price=2.2,
+                status="1",
+                source_observed_at=datetime(2026, 8, 1, 12, 1, 59, tzinfo=UTC),
+            ),
+        ),
+    )
+
+    assert repository.insert_complete_group(group) == 2
+    assert repository.insert_complete_group(group) == 0
+
+    with adopted_engine.connect() as connection:
+        rows = tuple(
+            connection.execute(
+                text(
+                    """
+                    SELECT received_at, last_update, raw_json
+                    FROM odds_snapshots
+                    WHERE odds_group_id = 'winner-map-2'
+                    ORDER BY odds_id
+                    """
+                )
+            ).mappings()
+        )
+        legacy_revision = connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+
+    assert len(rows) == 2
+    assert {row["received_at"] for row in rows} == {observed_at.isoformat()}
+    assert {row["last_update"] for row in rows} == {
+        "2026-08-01T12:01:59+00:00"
+    }
+    assert all(
+        set(json.loads(row["raw_json"]))
+        == {"schema", "odds_id", "odds_group_id", "source_observed_at"}
+        for row in rows
+    )
+    assert legacy_revision == "20260801_0020"
+
+
+@pytest.mark.postgres
 def test_runtime_app_starts_after_preflight_and_reads_legacy_live_status(
     adopted_engine: Engine,
 ) -> None:
@@ -346,6 +496,29 @@ def test_preflight_reports_a_missing_repository_column(
         "missing": ["roles"],
         "incompatible": [],
     }
+
+
+@pytest.mark.postgres
+def test_preflight_reports_missing_odds_idempotency_constraint(
+    adopted_engine: Engine,
+) -> None:
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                text(
+                    """
+                    ALTER TABLE odds_snapshots
+                    DROP CONSTRAINT uq_odds_snapshots_observation
+                    """
+                )
+            )
+            report = run_preflight(connection)
+        finally:
+            transaction.rollback()
+
+    failed_codes = {check.code for check in report.checks if check.status == "fail"}
+    assert "schema.unique.odds_snapshots" in failed_codes
 
 
 @pytest.mark.postgres
