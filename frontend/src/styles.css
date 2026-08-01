@@ -373,11 +373,177 @@ p {
 }
 
 .live-workspace,
+.rosh-panel,
+.strategy-panel,
 .readiness-panel {
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: rgba(18, 25, 34, 0.82);
+}
+
+.decision-rail {
+  display: grid;
+  align-self: start;
+  gap: 18px;
+}
+
+.strategy-panel {
+  min-width: 0;
+}
+
+.rosh-panel {
+  min-width: 0;
+}
+
+.rosh-content {
+  display: grid;
+  gap: 7px;
+  padding: 14px;
+}
+
+.rosh-content strong {
+  color: var(--accent);
+  font-size: 17px;
+}
+
+.rosh-content small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.rosh-content ul {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.strategy-content {
+  display: grid;
+  gap: 13px;
+  padding: 14px;
+}
+
+.strategy-conclusion,
+.strategy-conclusion > span,
+.strategy-metrics,
+.strategy-metrics > span,
+.strategy-actions {
+  display: flex;
+  align-items: center;
+}
+
+.strategy-conclusion {
+  gap: 10px;
+  color: var(--accent);
+}
+
+.strategy-conclusion > span,
+.strategy-metrics > span {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.strategy-conclusion small,
+.strategy-metrics small,
+.strategy-actions small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.strategy-conclusion strong {
+  color: var(--text);
+  font-size: 17px;
+}
+
+.strategy-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.strategy-metrics > span {
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+}
+
+.strategy-metrics strong {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.strategy-reasons {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.strategy-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.strategy-warnings span {
+  padding: 4px 6px;
+  border: 1px solid rgba(245, 185, 66, 0.35);
+  border-radius: 5px;
+  color: var(--warning);
+  background: rgba(245, 185, 66, 0.08);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.strategy-technical {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.strategy-technical summary {
+  cursor: pointer;
+}
+
+.strategy-technical code {
+  display: block;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+.strategy-technical ul {
+  margin: 7px 0 0;
+  padding-left: 18px;
+}
+
+.strategy-state {
+  display: flex;
+  min-height: 104px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 14px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.strategy-error {
+  color: var(--warning);
+}
+
+.strategy-actions {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
 }
 
 .section-heading {
@@ -396,6 +562,19 @@ p {
   background: var(--surface-active);
   font-family: var(--mono);
   font-size: 11px;
+  cursor: pointer;
+}
+
+.map-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.map-chip.active {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .score-shell {
@@ -506,6 +685,136 @@ p {
   gap: 5px;
 }
 
+.live-input-workspace {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-top: 1px solid var(--border);
+  background: rgba(9, 13, 19, 0.28);
+}
+
+.live-input-state {
+  display: flex;
+  min-height: 96px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+.input-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(18, 25, 34, 0.9);
+  overflow: hidden;
+}
+
+.input-card-heading,
+.input-card-heading > span,
+.input-actions,
+.input-actions > span,
+.input-note {
+  display: flex;
+  align-items: center;
+}
+
+.input-card-heading {
+  min-height: 58px;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.input-card-heading > span {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.input-card-heading small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.input-card-heading h3 {
+  font-size: 14px;
+}
+
+.draft-teams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.draft-team {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+}
+
+.draft-team + .draft-team {
+  border-left: 1px solid var(--border);
+}
+
+.draft-slot,
+.draft-slot-heading {
+  display: grid;
+  grid-template-columns: 42px minmax(90px, 1fr) minmax(110px, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-slot-heading {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.draft-slot strong {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+.input-actions {
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.input-actions > .fui-Field {
+  min-width: 220px;
+}
+
+.input-actions > span {
+  gap: 8px;
+}
+
+.state-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 1fr));
+  gap: 12px;
+  padding: 14px;
+}
+
+.state-actions {
+  align-items: flex-end;
+}
+
+.input-note {
+  gap: 7px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 .readiness-panel {
   align-self: start;
 }
@@ -609,6 +918,10 @@ p {
   .readiness-panel {
     width: 100%;
   }
+
+  .decision-rail {
+    width: 100%;
+  }
 }
 
 @media (max-width: 760px) {
@@ -687,6 +1000,25 @@ p {
   .odds-outcomes {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .draft-teams,
+  .state-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .draft-team + .draft-team {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .input-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .input-actions > .fui-Field {
+    min-width: 0;
   }
 }
 

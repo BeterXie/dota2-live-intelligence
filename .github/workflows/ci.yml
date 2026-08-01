@@ -30,11 +30,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "backend dependency installation failed with exit code $LASTEXITCODE" }
       - name: Lint Python
         run: |
-          python -m ruff check app migrations scripts tests
+          python -m ruff check app migrations scripts tests vision workers
           if ($LASTEXITCODE -ne 0) { throw "ruff failed with exit code $LASTEXITCODE" }
       - name: Type-check Python
         run: |
-          python -m mypy app scripts
+          python -m mypy app scripts vision workers
           if ($LASTEXITCODE -ne 0) { throw "mypy failed with exit code $LASTEXITCODE" }
       - name: Run backend tests without PostgreSQL integration
         run: |

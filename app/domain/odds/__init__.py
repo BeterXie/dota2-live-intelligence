@@ -1,3 +1,15 @@
-from app.domain.odds.models import OddsGroup, OddsOutcome, OddsQuote
+from app.domain.odds.models import (
+    CollectedOddsGroup,
+    CollectedOddsOutcome,
+    OddsGroup,
+    OddsOutcome,
+    OddsQuote,
+)
 
-__all__ = ["OddsGroup", "OddsOutcome", "OddsQuote"]
+__all__ = [
+    "CollectedOddsGroup",
+    "CollectedOddsOutcome",
+    "OddsGroup",
+    "OddsOutcome",
+    "OddsQuote",
+]

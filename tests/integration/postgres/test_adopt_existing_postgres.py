@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,17 +14,40 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import DBAPIError
 
 from app.api import create_app
+from app.domain.draft import DraftSlot
+from app.domain.live_context import InputReference
+from app.domain.matches import MatchSummary, RayBetMatchObservation
+from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
+from app.domain.postmatch import OpenDotaMatchObservation, PostmatchResult
+from app.domain.rosh import RoshAnalysis, RoshScoreResult
+from app.domain.strategy import StrategyRecommendation
+from app.domain.streams import StreamStatus
+from app.domain.vision import VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
+    DraftRepository,
+    GameStateRepository,
+    HealthRepository,
     HeroRepository,
     MatchRepository,
     OddsRepository,
+    PostmatchRepository,
+    RoshAnalysisRepository,
+    StrategyRecommendationRepository,
+    StreamRepository,
     TeamRepository,
+    VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
+from app.services.drafts import DraftService
+from app.services.game_states import GameStateService
+from app.services.live_context import LiveMatchContextBuilder
+from app.services.vision_observations import VisionObservationService
 from app.settings import require_database_url
+from workers.health import WorkerLease
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -102,7 +126,21 @@ def _create_legacy_contract(engine: Engine) -> None:
             match_id bigint PRIMARY KEY,
             radiant_team_id bigint,
             dire_team_id bigint,
-            start_time bigint
+            start_time bigint,
+            leagueid bigint,
+            radiant_win boolean,
+            duration integer,
+            radiant_score integer,
+            dire_score integer,
+            fetched_at timestamptz DEFAULT now()
+        )
+        """,
+        """
+        CREATE TABLE match_players (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            match_id bigint,
+            hero_id bigint,
+            is_radiant boolean
         )
         """,
         """
@@ -111,6 +149,12 @@ def _create_legacy_contract(engine: Engine) -> None:
             name text,
             tag text,
             logo_url text
+        )
+        """,
+        """
+        CREATE TABLE leagues (
+            leagueid bigint PRIMARY KEY,
+            name text
         )
         """,
         """
@@ -152,7 +196,9 @@ def _create_legacy_contract(engine: Engine) -> None:
             outcome_key text NOT NULL,
             supported smallint NOT NULL,
             last_update text,
-            raw_json text NOT NULL
+            raw_json text NOT NULL,
+            CONSTRAINT uq_odds_snapshots_observation
+                UNIQUE (raybet_match_id, odds_id, received_at)
         )
         """,
         """
@@ -188,7 +234,18 @@ def _create_legacy_contract(engine: Engine) -> None:
             source text NOT NULL,
             captured_at text NOT NULL,
             created_by text,
-            created_at text NOT NULL
+            created_at text NOT NULL,
+            CONSTRAINT uq_live_game_snapshot_observation
+                UNIQUE (raybet_match_id, map_number, captured_at, source),
+            CHECK (map_number BETWEEN 1 AND 5),
+            CHECK (game_time_seconds >= 0),
+            CHECK (radiant_networth >= 0),
+            CHECK (dire_networth >= 0),
+            CHECK (networth_lead = radiant_networth - dire_networth),
+            CHECK (radiant_kills IS NULL OR radiant_kills >= 0),
+            CHECK (dire_kills IS NULL OR dire_kills >= 0),
+            CHECK (vision_confidence BETWEEN 0 AND 1),
+            CHECK (source IN ('vision', 'manual_correction'))
         )
         """,
         """
@@ -303,9 +360,7 @@ def test_repositories_read_reused_match_team_hero_and_complete_odds(
     match_count = MatchRepository(factory).count(status="live", as_of=as_of)
     teams = TeamRepository(factory).list()
     heroes = HeroRepository(factory).list()
-    odds = OddsRepository(factory).latest_complete_groups(
-        ("match-1",), as_of=as_of
-    )
+    odds = OddsRepository(factory).latest_complete_groups(("match-1",), as_of=as_of)
 
     assert matches[0].raybet_match_id == "match-1"
     assert matches[0].status == "2"
@@ -313,6 +368,756 @@ def test_repositories_read_reused_match_team_hero_and_complete_odds(
     assert teams[0].name == "Radiant"
     assert heroes[0].localized_name == "Anti-Mage"
     assert len(odds["match-1"].outcomes) == 2
+
+
+@pytest.mark.postgres
+def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
+    adopted_engine: Engine,
+) -> None:
+    repository = MatchRepository(create_session_factory(adopted_engine))
+    newest = RayBetMatchObservation(
+        raybet_match_id="2001",
+        tournament="New Cup",
+        team_one="One",
+        team_two="Two",
+        team_one_id=11,
+        team_two_id=22,
+        scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
+        best_of=3,
+        status="2",
+        current_map=1,
+        observed_at=datetime(2026, 8, 1, 12, 0, 10, tzinfo=UTC),
+    )
+    stale = RayBetMatchObservation(
+        raybet_match_id="2001",
+        tournament="Old Cup",
+        team_one="Wrong One",
+        team_two="Wrong Two",
+        team_one_id=33,
+        team_two_id=44,
+        scheduled_at=datetime(2026, 8, 1, 13, 0, tzinfo=UTC),
+        best_of=3,
+        status="1",
+        current_map=None,
+        observed_at=datetime(2026, 8, 1, 12, 0, tzinfo=UTC),
+    )
+
+    assert repository.upsert_observation(newest)
+    assert not repository.upsert_observation(newest)
+    assert not repository.upsert_observation(stale)
+
+    with adopted_engine.connect() as connection:
+        row = (
+            connection.execute(
+                text(
+                    """
+                SELECT tournament, team_one, status, live_url, raw_json, updated_at
+                FROM raybet_matches
+                WHERE raybet_match_id = '2001'
+                """
+                )
+            )
+            .mappings()
+            .one()
+        )
+        count = connection.execute(
+            text("SELECT COUNT(*) FROM raybet_matches WHERE raybet_match_id = '2001'")
+        ).scalar_one()
+        legacy_revision = connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+
+    metadata = json.loads(row["raw_json"])
+    assert count == 1
+    assert (row["tournament"], row["team_one"], row["status"]) == (
+        "New Cup",
+        "One",
+        "2",
+    )
+    assert row["live_url"] is None
+    assert metadata["schema"] == "dli_raybet_match_v1"
+    assert set(metadata) == {
+        "schema",
+        "id",
+        "game_id",
+        "tournament_name",
+        "start_time",
+        "round",
+        "status",
+        "current_map",
+        "team",
+    }
+    assert legacy_revision == "20260801_0020"
+
+
+@pytest.mark.postgres
+def test_odds_collector_writes_complete_group_idempotently_with_safe_evidence(
+    adopted_engine: Engine,
+) -> None:
+    repository = OddsRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 12, 2, tzinfo=UTC)
+    group = CollectedOddsGroup(
+        raybet_match_id="match-1",
+        odds_group_id="winner-map-2",
+        market_type="winner",
+        period="map_2",
+        observed_at=observed_at,
+        outcomes=(
+            CollectedOddsOutcome(
+                odds_id="map-2-one",
+                side="team_one",
+                line=None,
+                outcome_key="team_one",
+                price=1.75,
+                status="1",
+                source_observed_at=datetime(2026, 8, 1, 12, 1, 59, tzinfo=UTC),
+            ),
+            CollectedOddsOutcome(
+                odds_id="map-2-two",
+                side="team_two",
+                line=None,
+                outcome_key="team_two",
+                price=2.2,
+                status="1",
+                source_observed_at=datetime(2026, 8, 1, 12, 1, 59, tzinfo=UTC),
+            ),
+        ),
+    )
+
+    assert repository.insert_complete_group(group) == 2
+    assert repository.insert_complete_group(group) == 0
+
+    with adopted_engine.connect() as connection:
+        rows = tuple(
+            connection.execute(
+                text(
+                    """
+                    SELECT received_at, last_update, raw_json
+                    FROM odds_snapshots
+                    WHERE odds_group_id = 'winner-map-2'
+                    ORDER BY odds_id
+                    """
+                )
+            ).mappings()
+        )
+        legacy_revision = connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+
+    assert len(rows) == 2
+    assert {row["received_at"] for row in rows} == {observed_at.isoformat()}
+    assert {row["last_update"] for row in rows} == {"2026-08-01T12:01:59+00:00"}
+    assert all(
+        set(json.loads(row["raw_json"]))
+        == {"schema", "odds_id", "odds_group_id", "source_observed_at"}
+        for row in rows
+    )
+    assert legacy_revision == "20260801_0020"
+
+
+@pytest.mark.postgres
+def test_stream_status_is_append_only_and_contains_no_capability(
+    adopted_engine: Engine,
+) -> None:
+    repository = StreamRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 12, 3, tzinfo=UTC)
+    status = StreamStatus(
+        raybet_match_id="match-1",
+        available=True,
+        source="raybet",
+        observed_at=observed_at,
+    )
+
+    assert repository.record(status)
+    assert not repository.record(status)
+    assert repository.latest("match-1", as_of=observed_at) == status
+
+    inspector = inspect(adopted_engine)
+    columns = {
+        str(column["name"])
+        for column in inspector.get_columns("stream_observations_v2")
+    }
+    assert not columns.intersection({"url", "live_url", "stream_url"})
+
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE stream_observations_v2
+                        SET available = 0
+                        WHERE raybet_match_id = 'match-1'
+                        """
+                    )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_vision_observation_acceptance_is_safe_idempotent_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = VisionObservationRepository(create_session_factory(adopted_engine))
+    service = VisionObservationService(repository)
+    captured_at = datetime(2026, 8, 1, 12, 4, 30, tzinfo=UTC)
+    state = VisionRecognizedState(600, 20_000, 18_500, 10, 7, False, 0.95)
+
+    accepted = service.observe(
+        "vision-match",
+        1,
+        recognized=state,
+        frame_sha256="a" * 64,
+        captured_at=captured_at,
+    )
+    retry = service.observe(
+        "vision-match",
+        1,
+        recognized=state,
+        frame_sha256="a" * 64,
+        captured_at=captured_at,
+    )
+    display_only = service.observe(
+        "vision-match",
+        1,
+        recognized=VisionRecognizedState(
+            605,
+            None,
+            None,
+            10,
+            7,
+            None,
+            0.95,
+            "radiant",
+            11_000,
+            11_999,
+        ),
+        frame_sha256="b" * 64,
+        captured_at=captured_at.replace(second=31),
+    )
+
+    assert accepted is not None and retry == accepted
+    assert accepted.acceptance == "accepted"
+    assert display_only is not None and display_only.acceptance == "display_only"
+    inspector = inspect(adopted_engine)
+    columns = {
+        column["name"] for column in inspector.get_columns("vision_observations_v2")
+    }
+    assert not columns.intersection({"url", "stream_url", "payload", "frame_path"})
+    with adopted_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM vision_observations_v2")
+            ).scalar_one()
+            == 2
+        )
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE vision_observations_v2 SET confidence = 1.0
+                        WHERE observation_id = :observation_id
+                        """
+                    ),
+                    {"observation_id": accepted.observation_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
+    adopted_engine: Engine,
+) -> None:
+    factory = create_session_factory(adopted_engine)
+    matches = MatchRepository(factory)
+    odds = OddsRepository(factory)
+    streams = StreamRepository(factory)
+    drafts = DraftRepository(factory)
+    game_states = GameStateRepository(factory)
+    vision = VisionObservationRepository(factory)
+    vision_service = VisionObservationService(vision)
+    game_state_service = GameStateService(game_states)
+    base = datetime(2026, 8, 1, 16, tzinfo=UTC)
+    matches.upsert_observation(
+        RayBetMatchObservation(
+            "context-match",
+            "League",
+            "Radiant",
+            "Dire",
+            1,
+            2,
+            base - timedelta(hours=1),
+            3,
+            "2",
+            1,
+            base,
+        )
+    )
+    odds.insert_complete_group(
+        CollectedOddsGroup(
+            "context-match",
+            "context-group",
+            "map_winner",
+            "map_1",
+            base + timedelta(seconds=10),
+            (
+                CollectedOddsOutcome(
+                    "context-one", "team_one", None, "one", 1.8, "open", base
+                ),
+                CollectedOddsOutcome(
+                    "context-two", "team_two", None, "two", 2.1, "open", base
+                ),
+            ),
+        )
+    )
+    streams.record(
+        StreamStatus("context-match", True, "raybet", base + timedelta(seconds=11))
+    )
+    slots = tuple(
+        DraftSlot(
+            1 if side == "radiant" else 2,
+            side,
+            position,
+            hero_id,
+        )
+        for hero_id, (side, position) in enumerate(
+            (
+                *(("radiant", value) for value in range(1, 6)),
+                *(("dire", value) for value in range(1, 6)),
+            ),
+            start=1,
+        )
+    )
+    draft_service = DraftService(drafts)
+    draft_service.save_draft(
+        "context-match",
+        1,
+        slots=slots,
+        actor="operator",
+        created_at=base + timedelta(seconds=12),
+    )
+    draft_service.lock(
+        "context-match",
+        1,
+        actor="operator",
+        created_at=base + timedelta(seconds=13),
+    )
+    vision_service.observe(
+        "context-match",
+        1,
+        recognized=VisionRecognizedState(600, 20_000, 18_500, 10, 7, False, 0.95),
+        frame_sha256="c" * 64,
+        captured_at=base + timedelta(seconds=14),
+    )
+    vision_service.observe(
+        "context-match",
+        1,
+        recognized=VisionRecognizedState(605, 20_100, 18_600, 10, 7, False, 0.7),
+        frame_sha256="d" * 64,
+        captured_at=base + timedelta(seconds=16),
+    )
+    game_state_service.correct(
+        "context-match",
+        1,
+        game_time_seconds=610,
+        radiant_networth=20_200,
+        dire_networth=18_700,
+        radiant_kills=11,
+        dire_kills=7,
+        actor="operator",
+        captured_at=base + timedelta(seconds=20),
+    )
+    builder = LiveMatchContextBuilder(
+        matches, odds, drafts, game_states, vision, streams
+    )
+
+    before_manual = builder.build(
+        "context-match", 1, as_of=base + timedelta(seconds=17)
+    )
+    after_manual = builder.build("context-match", 1, as_of=base + timedelta(seconds=21))
+
+    assert before_manual.game_state is not None
+    assert before_manual.game_state.source == "vision"
+    assert before_manual.game_state.captured_at == base + timedelta(seconds=14)
+    assert before_manual.draft is not None and before_manual.draft.is_locked
+    assert before_manual.readiness.blockers == ("rosh.analysis_missing",)
+    assert after_manual.game_state is not None
+    assert after_manual.game_state.source == "manual_correction"
+    assert all(
+        reference.observed_at <= after_manual.as_of
+        for reference in after_manual.input_references
+    )
+
+
+@pytest.mark.postgres
+def test_rosh_analysis_is_idempotent_safe_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = RoshAnalysisRepository(create_session_factory(adopted_engine))
+    analysis = RoshAnalysis(
+        None,
+        "rosh-match",
+        1,
+        2,
+        RoshScoreResult(
+            8.7,
+            None,
+            None,
+            "radiant",
+            0.8,
+            "pure",
+            0,
+            1_785_542_400,
+            1_785_196_800,
+            datetime(2026, 8, 1, 16, 59, tzinfo=UTC),
+            ("radiant scaling window",),
+            (("stratz_response_sha256", "b" * 64),),
+            "dematus-rosh/test",
+            "b" * 64,
+            "a" * 64,
+        ),
+        datetime(2026, 8, 1, 17, tzinfo=UTC),
+    )
+
+    saved = repository.record(analysis)
+    retry = repository.record(analysis)
+
+    assert saved == retry
+    assert (
+        repository.latest_for_draft(
+            "rosh-match",
+            1,
+            2,
+            as_of=datetime(2026, 8, 1, 16, 59, 30, tzinfo=UTC),
+        )
+        is None
+    )
+    assert (
+        repository.latest_for_draft(
+            "rosh-match",
+            1,
+            2,
+            as_of=datetime(2026, 8, 1, 17, tzinfo=UTC),
+        )
+        == saved
+    )
+    with adopted_engine.connect() as connection:
+        row = (
+            connection.execute(
+                text(
+                    """
+                SELECT factors_json, source_ref_json
+                FROM rosh_analyses_v2 WHERE analysis_id = :analysis_id
+                """
+                ),
+                {"analysis_id": saved.analysis_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["factors_json"] == ["radiant scaling window"]
+        assert row["source_ref_json"] == {"stratz_response_sha256": "b" * 64}
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE rosh_analyses_v2 SET confidence = 1.0
+                        WHERE analysis_id = :analysis_id
+                        """
+                    ),
+                    {"analysis_id": saved.analysis_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_strategy_recommendation_is_idempotent_causal_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = StrategyRecommendationRepository(
+        create_session_factory(adopted_engine)
+    )
+    decided_at = datetime(2026, 8, 1, 17, 1, tzinfo=UTC)
+    recommendation = StrategyRecommendation(
+        None,
+        "strategy-match",
+        1,
+        "live-strategy/1.0.0",
+        "observe",
+        "radiant",
+        "winner",
+        None,
+        1.8,
+        None,
+        0.52,
+        None,
+        0.7,
+        "medium",
+        ("Signals support radiant without a calibrated value edge.",),
+        ("strategy.model_probability_unavailable",),
+        (InputReference("odds", "strategy-match:winner-map-1", decided_at),),
+        "c" * 64,
+        decided_at,
+    )
+
+    saved = repository.record(recommendation)
+    retry = repository.record(recommendation)
+
+    assert saved == retry
+    assert (
+        repository.latest(
+            "strategy-match",
+            1,
+            as_of=decided_at - timedelta(seconds=1),
+        )
+        is None
+    )
+    assert repository.latest("strategy-match", 1, as_of=decided_at) == saved
+    assert repository.history("strategy-match", 1, as_of=decided_at, limit=10) == (
+        saved,
+    )
+    with adopted_engine.connect() as connection:
+        row = (
+            connection.execute(
+                text(
+                    """
+                SELECT reasons_json, warnings_json, context_ref_json
+                FROM strategy_recommendations_v2
+                WHERE recommendation_id = :recommendation_id
+                """
+                ),
+                {"recommendation_id": saved.recommendation_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["reasons_json"] == [
+            "Signals support radiant without a calibrated value edge."
+        ]
+        assert row["warnings_json"] == ["strategy.model_probability_unavailable"]
+        assert row["context_ref_json"][0]["input_type"] == "odds"
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        DELETE FROM strategy_recommendations_v2
+                        WHERE recommendation_id = :recommendation_id
+                        """
+                    ),
+                    {"recommendation_id": saved.recommendation_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    recommendations = StrategyRecommendationRepository(
+        create_session_factory(adopted_engine)
+    )
+    repository = PostmatchRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 18, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name)
+                VALUES (7101, 'Post A'), (7202, 'Post B')
+                ON CONFLICT (team_id) DO NOTHING
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO leagues (leagueid, name) VALUES (7303, 'Post League')
+                ON CONFLICT (leagueid) DO NOTHING
+                """
+            )
+        )
+    identity = repository.resolve_opendota_identity(
+        MatchSummary(
+            "postmatch-strategy",
+            "Post League",
+            "Post A",
+            "Post B",
+            observed_at,
+            3,
+            "5",
+            observed_at,
+            11,
+            22,
+        )
+    )
+    assert identity is not None
+    core = repository.insert_core_match(
+        OpenDotaMatchObservation(
+            9001,
+            identity.team_one_id,
+            identity.team_two_id,
+            identity.league_id,
+            int(observed_at.timestamp()),
+            True,
+            2400,
+            30,
+            20,
+            (1, 2, 3, 4, 5),
+            (6, 7, 8, 9, 10),
+            observed_at,
+            "f" * 64,
+        )
+    )
+    assert core.dota_match_id == 9001
+    assert core.evidence_hash == "f" * 64
+    assert (
+        repository.insert_core_match(
+            OpenDotaMatchObservation(
+                9001,
+                identity.team_one_id,
+                identity.team_two_id,
+                identity.league_id,
+                int(observed_at.timestamp()),
+                True,
+                2400,
+                30,
+                20,
+                (1, 2, 3, 4, 5),
+                (6, 7, 8, 9, 10),
+                observed_at,
+                "f" * 64,
+            )
+        )
+        == core
+    )
+    decided_at = observed_at - timedelta(minutes=1)
+    recommendations.record(
+        StrategyRecommendation(
+            None,
+            "postmatch-strategy",
+            1,
+            "live-strategy/1.0.0",
+            "observe",
+            "radiant",
+            "winner",
+            None,
+            1.8,
+            None,
+            None,
+            None,
+            0.7,
+            "medium",
+            ("aligned",),
+            (),
+            (InputReference("odds", "g1", decided_at),),
+            "e" * 64,
+            decided_at,
+        )
+    )
+    result = PostmatchResult(
+        None,
+        "postmatch-strategy",
+        1,
+        2,
+        "confirmed",
+        "radiant",
+        "radiant",
+        "radiant",
+        9001,
+        2400,
+        30,
+        20,
+        (),
+        "a" * 64,
+        "b" * 64,
+        "d" * 64,
+        observed_at,
+    )
+
+    saved = repository.record(result)
+    assert repository.record(result) == saved
+    assert repository.evaluate(saved, evaluated_at=observed_at) == 1
+    assert repository.evaluate(saved, evaluated_at=observed_at) == 0
+    replay = repository.replay("postmatch-strategy", 1)
+    assert replay is not None
+    assert replay.result == saved
+    assert replay.recommendations[0].evaluation is not None
+    assert replay.recommendations[0].evaluation.recommendation_correct is True
+
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE postmatch_results_v2 SET status = 'pending'
+                        WHERE result_id = :result_id
+                        """
+                    ),
+                    {"result_id": saved.result_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_worker_health_is_a_safe_mutable_projection(adopted_engine: Engine) -> None:
+    repository = HealthRepository(create_session_factory(adopted_engine))
+    first = datetime(2026, 8, 1, 18, tzinfo=UTC)
+    second = first + timedelta(seconds=5)
+
+    repository.record(
+        "strategy",
+        status="degraded",
+        heartbeat_at=first,
+        error_code="strategy.cycle_degraded",
+        details={"errors": 1},
+    )
+    repository.record(
+        "strategy",
+        status="ok",
+        heartbeat_at=second,
+        details={"evaluated": 3},
+    )
+
+    component = repository.list()[0]
+    assert component.status == "ok"
+    assert component.heartbeat_at == second
+    assert component.last_success_at == second
+    assert component.last_error_at == first
+    assert dict(component.details) == {"evaluated": 3}
+
+
+@pytest.mark.postgres
+def test_worker_lease_allows_only_one_same_component(adopted_engine: Engine) -> None:
+    first = WorkerLease.try_acquire(adopted_engine, "test-odds-worker")
+    assert first is not None
+    try:
+        assert WorkerLease.try_acquire(adopted_engine, "test-odds-worker") is None
+        other = WorkerLease.try_acquire(adopted_engine, "test-match-worker")
+        assert other is not None
+        other.close()
+    finally:
+        first.close()
+
+    retry = WorkerLease.try_acquire(adopted_engine, "test-odds-worker")
+    assert retry is not None
+    retry.close()
 
 
 @pytest.mark.postgres
@@ -327,6 +1132,211 @@ def test_runtime_app_starts_after_preflight_and_reads_legacy_live_status(
 
     assert response.status_code == 200
     assert response.json()["items"][0]["status"] == "2"
+
+
+@pytest.mark.postgres
+def test_match_map_detail_reads_causal_odds_and_safe_stream_status(
+    adopted_engine: Engine,
+) -> None:
+    observed_at = datetime(2026, 8, 1, 12, 4, tzinfo=UTC)
+    StreamRepository(create_session_factory(adopted_engine)).record(
+        StreamStatus("match-1", True, "raybet", observed_at)
+    )
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE raybet_matches
+                SET raw_json = '{"current_map": 1}'
+                WHERE raybet_match_id = 'match-1'
+                """
+            )
+        )
+
+    with TestClient(create_app()) as client:
+        response = client.get(
+            "/api/matches/match-1/maps/1",
+            params={"as_of": "2026-08-01T12:04:00Z"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current_map"] == 1
+    assert payload["selected_map"] == 1
+    assert payload["match"]["latest_odds"]["period"] == "map_1"
+    assert payload["stream_status"]["available"] is True
+    assert payload["readiness"]["stream"] == "ready"
+    assert "live_url" not in response.text
+    assert "m3u8" not in response.text
+
+
+@pytest.mark.postgres
+def test_manual_draft_save_and_lock_are_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = DraftRepository(create_session_factory(adopted_engine))
+    service = DraftService(repository)
+    slots = tuple(
+        DraftSlot(
+            1 if side == "radiant" else 2,
+            side,
+            position,
+            hero_id,
+        )
+        for hero_id, (side, position) in enumerate(
+            (
+                *(("radiant", position) for position in range(1, 6)),
+                *(("dire", position) for position in range(1, 6)),
+            ),
+            start=1,
+        )
+    )
+    draft_at = datetime(2026, 8, 1, 12, 5, tzinfo=UTC)
+    lock_at = datetime(2026, 8, 1, 12, 5, 1, tzinfo=UTC)
+
+    draft = service.save_draft(
+        "match-1", 1, slots=slots, actor="operator", created_at=draft_at
+    )
+    locked = service.lock("match-1", 1, actor="operator", created_at=lock_at)
+
+    assert draft.version == 1 and not draft.is_locked
+    assert locked.version == 2 and locked.is_locked
+    assert repository.latest("match-1", 1, as_of=draft_at) == draft
+    assert repository.latest("match-1", 1, as_of=lock_at) == locked
+    with adopted_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text(
+                    """
+                SELECT COUNT(*) FROM live_draft_mappings
+                WHERE raybet_match_id = 'match-1' AND map_number = 1
+                """
+                )
+            ).scalar_one()
+            == 20
+        )
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE live_draft_mappings SET is_locked = 1
+                        WHERE raybet_match_id = 'match-1' AND version = 1
+                        """
+                    )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_game_state_causal_authority_and_append_only_contract(
+    adopted_engine: Engine,
+) -> None:
+    repository = GameStateRepository(create_session_factory(adopted_engine))
+    service = GameStateService(repository)
+    first_vision_at = datetime(2026, 8, 1, 13, 0, tzinfo=UTC)
+    manual_at = datetime(2026, 8, 1, 13, 5, tzinfo=UTC)
+    latest_vision_at = datetime(2026, 8, 1, 13, 10, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO live_game_snapshots (
+                    raybet_match_id, map_number, game_time_seconds,
+                    radiant_networth, dire_networth, networth_lead,
+                    radiant_kills, dire_kills, vision_confidence,
+                    screenshot_path, source, captured_at, created_by, created_at
+                ) VALUES
+                    ('state-match', 1, 540, 18000, 17500, 500, 8, 6, 0.95,
+                     'safe-frame-ref', 'vision', :first_at, NULL, :first_at),
+                    ('state-match', 1, 660, 22000, 21000, 1000, 12, 9, 0.98,
+                     'safe-frame-ref-2', 'vision', :latest_at, NULL, :latest_at)
+                """
+            ),
+            {
+                "first_at": first_vision_at.isoformat(),
+                "latest_at": latest_vision_at.isoformat(),
+            },
+        )
+
+    corrected = service.correct(
+        "state-match",
+        1,
+        game_time_seconds=600,
+        radiant_networth=20_000,
+        dire_networth=18_500,
+        radiant_kills=10,
+        dire_kills=7,
+        actor="operator",
+        captured_at=manual_at,
+    )
+
+    before_manual = repository.latest(
+        "state-match",
+        1,
+        as_of=datetime(2026, 8, 1, 13, 4, tzinfo=UTC),
+    )
+    after_newer_vision = repository.latest(
+        "state-match",
+        1,
+        as_of=datetime(2026, 8, 1, 13, 11, tzinfo=UTC),
+    )
+
+    assert before_manual is not None and before_manual.source == "vision"
+    assert before_manual.captured_at == first_vision_at
+    assert after_newer_vision == corrected
+    assert corrected.source == "manual_correction"
+    assert corrected.networth_lead == 1_500
+    with adopted_engine.connect() as connection:
+        manual_row = (
+            connection.execute(
+                text(
+                    """
+                SELECT networth_lead, vision_confidence, screenshot_path, source
+                FROM live_game_snapshots
+                WHERE snapshot_id = :snapshot_id
+                """
+                ),
+                {"snapshot_id": corrected.snapshot_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert dict(manual_row) == {
+            "networth_lead": 1_500,
+            "vision_confidence": 1.0,
+            "screenshot_path": None,
+            "source": "manual_correction",
+        }
+        assert (
+            connection.execute(
+                text(
+                    """
+                SELECT COUNT(*) FROM live_game_snapshots
+                WHERE raybet_match_id = 'state-match' AND map_number = 1
+                """
+                )
+            ).scalar_one()
+            == 3
+        )
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE live_game_snapshots SET game_time_seconds = 601
+                        WHERE snapshot_id = :snapshot_id
+                        """
+                    ),
+                    {"snapshot_id": corrected.snapshot_id},
+                )
+        finally:
+            transaction.rollback()
 
 
 @pytest.mark.postgres
@@ -346,6 +1356,29 @@ def test_preflight_reports_a_missing_repository_column(
         "missing": ["roles"],
         "incompatible": [],
     }
+
+
+@pytest.mark.postgres
+def test_preflight_reports_missing_odds_idempotency_constraint(
+    adopted_engine: Engine,
+) -> None:
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                text(
+                    """
+                    ALTER TABLE odds_snapshots
+                    DROP CONSTRAINT uq_odds_snapshots_observation
+                    """
+                )
+            )
+            report = run_preflight(connection)
+        finally:
+            transaction.rollback()
+
+    failed_codes = {check.code for check in report.checks if check.status == "fail"}
+    assert "schema.unique.odds_snapshots" in failed_codes
 
 
 @pytest.mark.postgres

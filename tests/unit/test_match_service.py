@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.domain.matches import MatchSummary
+import pytest
+
+from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.odds import OddsGroup, OddsOutcome
-from app.services.matches import MatchService
+from app.domain.streams import StreamStatus
+from app.services.matches import MatchMapNotFoundError, MatchService
 
 AS_OF = datetime(2026, 8, 1, 12, tzinfo=UTC)
 
@@ -29,6 +32,12 @@ class FakeMatches:
         self.as_of_values.append(as_of)
         return (self.match,)
 
+    def get_detail(
+        self, match_id: str, *, as_of: datetime
+    ) -> StoredMatchDetail | None:
+        self.as_of_values.append(as_of)
+        return StoredMatchDetail(self.match, 2)
+
 
 class FakeOdds:
     def __init__(self, group: OddsGroup | None) -> None:
@@ -40,6 +49,26 @@ class FakeOdds:
     ) -> dict[str, OddsGroup]:
         self.as_of = as_of
         return {} if self.group is None else {match_ids[0]: self.group}
+
+    def latest_complete_group_for_period(
+        self,
+        match_id: str,
+        *,
+        period: str,
+        as_of: datetime,
+    ) -> OddsGroup | None:
+        self.as_of = as_of
+        if self.group is None or self.group.period != period:
+            return None
+        return self.group
+
+
+class FakeStreams:
+    def __init__(self, status: StreamStatus | None) -> None:
+        self.status = status
+
+    def latest(self, match_id: str, *, as_of: datetime) -> StreamStatus | None:
+        return self.status
 
 
 def _match() -> MatchSummary:
@@ -98,3 +127,34 @@ def test_match_service_marks_missing_and_stale_odds_with_stable_blockers() -> No
     assert missing_page.items[0].readiness.blockers == (
         "odds.complete_group_missing",
     )
+
+
+def test_match_detail_selects_map_odds_and_safe_stream_status() -> None:
+    stream_status = StreamStatus(
+        "match-1",
+        True,
+        "raybet",
+        AS_OF - timedelta(seconds=20),
+    )
+    detail = MatchService(
+        FakeMatches(_match()),
+        FakeOdds(_group(AS_OF - timedelta(seconds=30))),
+        FakeStreams(stream_status),
+    ).get_match("match-1", map_number=1, as_of=AS_OF)
+
+    assert detail.maps == (1, 2, 3)
+    assert detail.current_map == 2
+    assert detail.selected_map == 1
+    assert detail.item.latest_odds is not None
+    assert detail.item.latest_odds.group.period == "map_1"
+    assert detail.stream_readiness == "ready"
+    assert detail.stream_status is not None
+    assert detail.stream_status.freshness_seconds == 20
+    assert detail.blockers == ()
+
+
+def test_match_detail_rejects_map_outside_series() -> None:
+    service = MatchService(FakeMatches(_match()), FakeOdds(None), FakeStreams(None))
+
+    with pytest.raises(MatchMapNotFoundError):
+        service.get_match("match-1", map_number=4, as_of=AS_OF)

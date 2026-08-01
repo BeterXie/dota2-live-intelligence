@@ -6,10 +6,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from app.domain.matches import MatchSummary
+from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.odds import OddsGroup
+from app.domain.streams import StreamStatus
 
 ODDS_FRESHNESS_SECONDS = 120
+STREAM_FRESHNESS_SECONDS = 120
 
 
 class MatchReader(Protocol):
@@ -24,6 +26,10 @@ class MatchReader(Protocol):
         as_of: datetime,
     ) -> tuple[MatchSummary, ...]: ...
 
+    def get_detail(
+        self, match_id: str, *, as_of: datetime
+    ) -> StoredMatchDetail | None: ...
+
 
 class OddsReader(Protocol):
     def latest_complete_groups(
@@ -32,6 +38,18 @@ class OddsReader(Protocol):
         *,
         as_of: datetime,
     ) -> dict[str, OddsGroup]: ...
+
+    def latest_complete_group_for_period(
+        self,
+        match_id: str,
+        *,
+        period: str,
+        as_of: datetime,
+    ) -> OddsGroup | None: ...
+
+
+class StreamReader(Protocol):
+    def latest(self, match_id: str, *, as_of: datetime) -> StreamStatus | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +83,45 @@ class MatchListPage:
     as_of: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class StreamStatusView:
+    available: bool
+    source: str
+    observed_at: datetime
+    freshness_seconds: int
+    error_code: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MatchDetailView:
+    item: MatchListItem
+    current_map: int | None
+    selected_map: int | None
+    maps: tuple[int, ...]
+    stream_status: StreamStatusView | None
+    stream_readiness: str
+    blockers: tuple[str, ...]
+    as_of: datetime
+
+
+class MatchNotFoundError(LookupError):
+    pass
+
+
+class MatchMapNotFoundError(LookupError):
+    pass
+
+
 class MatchService:
-    def __init__(self, matches: MatchReader, odds: OddsReader) -> None:
+    def __init__(
+        self,
+        matches: MatchReader,
+        odds: OddsReader,
+        streams: StreamReader | None = None,
+    ) -> None:
         self._matches = matches
         self._odds = odds
+        self._streams = streams
 
     def list_matches(
         self,
@@ -103,6 +156,80 @@ class MatchService:
             total=self._matches.count(status=status, as_of=effective_as_of),
             limit=limit,
             offset=offset,
+            as_of=effective_as_of,
+        )
+
+    def get_match(
+        self,
+        match_id: str,
+        *,
+        map_number: int | None,
+        as_of: datetime | None,
+    ) -> MatchDetailView:
+        effective_as_of = as_of or datetime.now(UTC)
+        if effective_as_of.utcoffset() is None:
+            raise ValueError("as_of must be timezone-aware")
+        effective_as_of = effective_as_of.astimezone(UTC)
+        stored = self._matches.get_detail(match_id, as_of=effective_as_of)
+        if stored is None:
+            raise MatchNotFoundError(match_id)
+        best_of = stored.match.best_of
+        maps = (
+            tuple(range(1, best_of + 1))
+            if best_of is not None and 1 <= best_of <= 10
+            else ()
+        )
+        if map_number is not None and map_number not in maps:
+            raise MatchMapNotFoundError(f"{match_id}:{map_number}")
+        selected_map = map_number or stored.current_map or (maps[0] if maps else None)
+        if selected_map is None:
+            odds = self._odds.latest_complete_groups(
+                (match_id,), as_of=effective_as_of
+            ).get(match_id)
+        else:
+            odds = self._odds.latest_complete_group_for_period(
+                match_id,
+                period=f"map_{selected_map}",
+                as_of=effective_as_of,
+            )
+        item = self._build_item(stored.match, odds, effective_as_of)
+        status = (
+            self._streams.latest(match_id, as_of=effective_as_of)
+            if self._streams is not None
+            else None
+        )
+        stream_view = None
+        blockers = list(item.readiness.blockers)
+        if status is None:
+            stream_readiness = "missing"
+            blockers.append("stream.status_missing")
+        else:
+            freshness = max(
+                0, int((effective_as_of - status.observed_at).total_seconds())
+            )
+            stream_view = StreamStatusView(
+                available=status.available,
+                source=status.source,
+                observed_at=status.observed_at,
+                freshness_seconds=freshness,
+                error_code=status.error_code,
+            )
+            if not status.available:
+                stream_readiness = "blocked"
+                blockers.append("stream.unavailable")
+            elif freshness > STREAM_FRESHNESS_SECONDS:
+                stream_readiness = "stale"
+                blockers.append("stream.stale")
+            else:
+                stream_readiness = "ready"
+        return MatchDetailView(
+            item=item,
+            current_map=stored.current_map,
+            selected_map=selected_map,
+            maps=maps,
+            stream_status=stream_view,
+            stream_readiness=stream_readiness,
+            blockers=tuple(blockers),
             as_of=effective_as_of,
         )
 

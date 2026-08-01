@@ -13,12 +13,24 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0001_adopt_existing_postgres
+0008_worker_health_v2
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
 
-The migration currently creates no V2 business table. Strategy recommendations, evaluations, R.O.S.H. analyses, Vision V2 observations, and worker-health V2 tables remain future work.
+Revision 0002 creates the DLI-owned append-only `stream_observations_v2` table and its match/time index. It stores only safe availability observations; it has no URL, query, token, cookie, or payload column.
+
+Revision 0003 creates append-only `vision_observations_v2`. It stores normalized clock, economy, optional kills/pause, confidence, `accepted` versus `display_only`, capture time, and a lowercase SHA-256 frame digest. It has no frame path, image, stream URL, or raw recognition payload.
+
+Revision 0004 creates append-only `rosh_analyses_v2` with locked-draft identity, signed relative advantage, scoring mode, player coverage, source week/time, digest-only evidence references, and causal/idempotent keys. It deliberately does not contain stake multipliers, candidate hashes, parity profiles, or shadow-order fields.
+
+Revision 0005 corrects the Vision economy contract to represent either exact team totals or a normalized advantage bucket. Bucket-only observations are always `display_only`; accepted observations require exact totals. The system never derives or fills team totals from an advantage bucket.
+
+Revision 0006 creates append-only `strategy_recommendations_v2`. Each row records the strategy version, action, optional side and market values, confidence/risk, reasons, warnings, causal context references/hash, and decision time. Its idempotency key is match/map/version/context hash; the append-only trigger rejects updates and deletes. It contains recommendations only and has no order, stake, fill, or settlement fields.
+
+Revision 0007 creates append-only `postmatch_results_v2` and `strategy_evaluations_v2`. Confirmed results record normalized RayBet/OpenDota winner agreement, exact map identity, safe evidence hashes, and observation time. Evaluations link one immutable recommendation to one confirmed result; they do not create order, fill, settlement, or notification rows.
+
+Revision 0008 creates `worker_health_v2`, a mutable latest-state projection keyed by component. It contains heartbeat/success/error times, one stable error code, and bounded safe counters. Unlike historical observations and decisions, a heartbeat is intentionally updated in place.
 
 ## Required adopted schema
 
@@ -26,13 +38,22 @@ The preflight requires compatible columns in these existing tables:
 
 | Table | Required columns |
 |---|---|
-| `matches` | `match_id`, `radiant_team_id`, `dire_team_id`, `start_time` |
+| `matches` | match/team identity, start time, winner, duration, score, and fetch time used by strict post-match reads |
+| `match_players` | `match_id`, `hero_id`, `is_radiant` for exact ten-hero identity |
 | `teams` | `team_id`, `name`, `tag`, `logo_url` |
+| `leagues` | `leagueid`, `name` for exact post-match tournament identity |
 | `heroes` | `hero_id`, `localized_name`, `primary_attr`, `attack_type`, `roles` |
-| `raybet_matches` | `raybet_match_id`, `tournament`, `team_one`, `team_two`, `scheduled_at`, `best_of`, `status`, `updated_at` |
-| `odds_snapshots` | `id`, `raybet_match_id`, `odds_group_id`, `received_at`, `price`, `market_type`, `period`, `side`, `outcome_key`, `status`, `supported` |
+| `raybet_matches` | `raybet_match_id`, `tournament`, `team_one`, `team_two`, `scheduled_at`, `best_of`, `status`, `live_url`, `raw_json`, `updated_at` |
+| `odds_snapshots` | `id`, `raybet_match_id`, `odds_id`, `odds_group_id`, `received_at`, `price`, `status`, `market_type`, `period`, `side`, `line`, `outcome_key`, `supported`, `last_update`, `raw_json` |
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
 | `live_game_snapshots` | `snapshot_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `source`, `captured_at` |
+| `stream_observations_v2` | `observation_id`, `raybet_match_id`, `available`, `source`, `error_code`, `observed_at`, `created_at` |
+| `vision_observations_v2` | `observation_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, exact or bucketed economy fields, `radiant_kills`, `dire_kills`, `is_paused`, `confidence`, `acceptance`, `frame_sha256`, `captured_at`, `created_at` |
+| `rosh_analyses_v2` | `analysis_id`, match/map/draft identity, formula/source timing, relative score, optional side scores, confidence/mode/coverage, factors/references, evidence/input hashes, `analyzed_at`, `created_at` |
+| `strategy_recommendations_v2` | `recommendation_id`, match/map/version, action/side/market values, confidence/risk, reasons/warnings, causal context references/hash, `decided_at`, `created_at` |
+| `postmatch_results_v2` | result identity/status, source winners, optional OpenDota match facts, blockers, digest-only evidence/input hashes, `observed_at`, `created_at` |
+| `strategy_evaluations_v2` | recommendation/result identity, final winner, optional correctness/price diagnostics, safe result summary, `evaluated_at`, `created_at` |
+| `worker_health_v2` | component/status, heartbeat/success/error times, stable error code, and safe details |
 
 The check also requires:
 
@@ -43,8 +64,14 @@ The check also requires:
 - the existing `public.live_text_timestamp_utc(value text)` compatibility function used to read legacy text timestamps as UTC-aware values;
 - `live_draft_mappings_append_only` on `live_draft_mappings`;
 - `live_game_snapshots_append_only` on `live_game_snapshots`;
+- `stream_observations_v2_append_only` on `stream_observations_v2`;
+- `vision_observations_v2_append_only` on `vision_observations_v2`;
+- `rosh_analyses_v2_append_only` on `rosh_analyses_v2`;
+- `strategy_recommendations_v2_append_only` on `strategy_recommendations_v2`;
+- append-only triggers on `postmatch_results_v2` and `strategy_evaluations_v2`;
+- a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0001_adopt_existing_postgres` for runtime readiness.
+- `dli_alembic_version` at `0008_worker_health_v2` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -52,8 +79,30 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 
 - `MatchRepository` reads `raybet_matches` with bounded pagination, an explicit `as_of` cutoff, and a `live` compatibility filter that accepts the legacy RayBet status `2` without exposing that transport detail to the UI.
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
+- `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
+- `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
+- `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
+- `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
+- `DraftRepository.latest_locked`, `GameStateRepository.latest_manual`, and `VisionObservationRepository.latest_accepted` provide the causal authority reads used by `LiveMatchContextBuilder`.
+- `RoshAnalysisRepository` idempotently records analyses and reads only a matching locked draft version whose source and analysis times do not exceed `as_of`.
+- `StrategyRecommendationRepository` idempotently appends one recommendation per match/map/version/context hash and provides bounded causal latest/history reads.
+- `PostmatchRepository` matches only exact stored OpenDota facts, appends normalized reconciliation results, evaluates recommendations once, and serves narrow replay records.
+- `HealthRepository` updates the latest heartbeat projection and exposes read-only component records; it contains no process-control operation.
+- `WorkerLease` holds one PostgreSQL session advisory lock per component for the process lifetime; it prevents duplicate DLI worker instances without claiming a business row or introducing a supervisor.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
-- The current API has no normal business write path. Only Alembic writes the independent DLI revision record.
+- `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
+- `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
+- API writes are limited to loopback-only manual draft and game-state endpoints; collector writes stay in standalone worker processes.
+
+The reused game-state contract comes from legacy revision `20260801_0020`: maps are limited to 1–5, game time is non-negative, and source values are `vision` or `manual_correction`. The legacy monitor route and `live_betting.live_match_state` remain known readers/writers. DLI uses the same values and columns, does not update legacy rows, and relies on the existing append-only trigger. The reused table has no pause field, so pause observations require the later Vision V2 contract rather than overloading an existing column.
+
+## Reused-table collector compatibility
+
+The legacy definitions and write paths were checked in the old migration, `live_betting/storage.py`, and `live_betting/monitor.py`. Legacy readers in monitoring, strict mapping, Vision team-side lookup, and stream scripts also consume parts of `raybet_matches.raw_json`.
+
+For rows touched by the new Match Collector, `raw_json` is deliberately replaced by a versioned minimal document containing match identity, schedule, BO/status, current map when explicit, and the exact two-team order. It is not a full upstream payload. Existing `live_url` values are not updated on conflict, while new rows use `NULL`; stream capability ownership remains outside these collectors. The Odds Collector likewise stores only odds/group IDs and normalized source time as row evidence.
+
+Do not run the legacy and DLI Match/Odds writers concurrently. Consumers that require fields outside the minimal documents must migrate to a narrow repository. The process-local resolver independently refreshes capabilities and never reads `raybet_matches.live_url` as authority.
 
 The application never exposes a database connection to route or frontend code. SQL uses bound parameters or SQLAlchemy expressions.
 

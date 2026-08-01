@@ -1,14 +1,25 @@
-# Strategy status
+# Strategy
 
-No strategy engine, strategy endpoint, recommendation table, or post-match evaluation exists in the current migration slice. The match-list readiness shown by the API and UI is input diagnostics only; it is not a betting recommendation.
+The implemented deterministic version is `live-strategy/1.0.0`. It consumes one immutable, persisted, causal `LiveMatchContext`; neither rules nor aggregation call external services. Recommendations are append-only and replayable from their context references and hash.
 
-Future implementation remains constrained by the repository rules:
+## Rules
 
-- strategies receive a persisted, causal `LiveMatchContext` and do not call external services;
-- allowed top-level actions are `no_action`, `observe`, `consider_bet`, and `avoid`;
-- missing, stale, conflicting, or future-dated inputs produce blockers or warnings;
-- deterministic behavior changes require an explicit strategy version;
-- R.O.S.H. is one input and cannot manufacture a probability or stake on its own;
-- outputs are explainable recommendations only and never create real or simulated orders.
+- `OddsValueRule` validates the complete market group and computes normalized no-vig market probabilities. Without a calibrated model it emits `strategy.model_probability_unavailable` and never manufactures model probability, edge, or minimum price.
+- `EconomyTimingRule` emits a bounded radiant/dire/neutral signal from accepted game time and exact net-worth lead.
+- `DraftScalingRule` is deliberately neutral until a verified hero timing profile exists; it reports `draft.scaling_profile_unavailable` instead of guessing scaling from hero IDs.
+- `RoshDirectionRule` converts the persisted signed R.O.S.H. relative score into a directional signal. It does not turn that score into probability or stake.
 
-There is currently no `live-strategy/1.0.0` implementation. Adding a version number before rules, tests, persistence, and replay references exist would falsely imply a released strategy.
+## Aggregation
+
+- any readiness blocker produces `no_action` with high risk;
+- conflicting non-neutral directions produce `avoid` with high risk;
+- an aligned direction produces `observe`, because this version has no calibrated model/value edge;
+- no direction produces `no_action` with low risk.
+
+`consider_bet` remains an allowed contract value but this version cannot emit it. A future calibrated model and tested value threshold would require a new strategy version. Missing authoritative team-to-RayBet-outcome mapping also suppresses price selection and adds a warning.
+
+Every persisted recommendation contains strategy version, match/map, decision time, action/side, available market values, confidence/risk, reasons, warnings, causal input references, and a deterministic context hash. The idempotency key is match/map/version/context hash. No recommendation contains credentials, upstream payloads, order, fill, settlement, or stake data.
+
+The standalone Strategy worker evaluates live matches with explicit current maps, isolates per-match failures, and supports `--once`, an explicit interval, and a bounded match limit. Causal latest/history reads are public; manual evaluation is loopback-only.
+
+The Postmatch worker evaluates each recommendation at most once after a confirmed RayBet/OpenDota winner reconciliation. A directional recommendation is marked correct only when its side equals the final radiant/dire winner; recommendations without a side retain `null` correctness. Missing or conflicting final authority produces no evaluation.

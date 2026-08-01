@@ -23,6 +23,18 @@ export interface MatchReadiness {
   blockers: string[];
 }
 
+export interface StreamStatusSummary {
+  available: boolean;
+  source: "raybet";
+  observedAt: string;
+  freshnessSeconds: number;
+  errorCode: string | null;
+}
+
+export interface MatchDetailReadiness extends MatchReadiness {
+  stream: InputReadiness;
+}
+
 export interface LiveMatchSummary {
   matchId: string;
   tournament: string | null;
@@ -44,6 +56,22 @@ export interface LiveMatchesPage {
   offset: number;
   asOf: string;
 }
+
+export interface MatchDetail {
+  match: LiveMatchSummary;
+  currentMap: number | null;
+  selectedMap: number | null;
+  maps: number[];
+  streamStatus: StreamStatusSummary | null;
+  readiness: MatchDetailReadiness;
+  asOf: string;
+}
+
+export type MatchDetailState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "ready"; detail: MatchDetail }
+  | { kind: "error"; message: string };
 
 export type MatchesViewState =
   | { kind: "loading" }

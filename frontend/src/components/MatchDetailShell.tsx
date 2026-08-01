@@ -1,15 +1,44 @@
 import { Badge } from "@fluentui/react-components";
 import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
-import type { LiveMatchSummary } from "../domain/matches";
+import type { useLiveInput } from "../hooks/useLiveInput";
+import type { useStrategy } from "../hooks/useStrategy";
+import type { useRosh } from "../hooks/useRosh";
+import type { ReplayState } from "../domain/replay";
+import type { MatchDetail } from "../domain/matches";
 import { Freshness } from "./Freshness";
+import { LiveInputWorkspace } from "./LiveInputWorkspace";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { ReplayPanel } from "./ReplayPanel";
+import { RoshPanel } from "./RoshPanel";
+import { StrategyPanel } from "./StrategyPanel";
 
 function formatOdds(value: number): string {
   return value.toFixed(2);
 }
 
-export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asOf: string }) {
-  const asOfTimestamp = Date.parse(asOf);
+function formatGameTime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function MatchDetailShell({
+  detail,
+  liveInput,
+  strategy,
+  rosh,
+  replay,
+  onSelectMap,
+}: {
+  detail: MatchDetail;
+  liveInput: ReturnType<typeof useLiveInput>;
+  strategy: ReturnType<typeof useStrategy>;
+  rosh: ReturnType<typeof useRosh>;
+  replay: ReplayState;
+  onSelectMap: (mapNumber: number) => void;
+}) {
+  const match = detail.match;
+  const asOfTimestamp = Date.parse(detail.asOf);
+  const gameState = liveInput.state.kind === "ready" ? liveInput.state.gameState : null;
   return (
     <div className="match-detail-shell">
       <header className="match-detail-header">
@@ -22,7 +51,7 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
           <p>
             {match.bestOf ? `BO${match.bestOf}` : "BO 未知"}
             <span aria-hidden> / </span>
-            地图待确认
+            {detail.selectedMap ? `地图 ${detail.selectedMap}` : "地图待确认"}
             <span aria-hidden> / </span>
             比赛 ID {match.matchId}
           </p>
@@ -40,24 +69,35 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
               <small>所选比赛与地图</small>
               <h2>实时比赛工作区</h2>
             </span>
-            <span className="map-chip">待确认地图</span>
+            <span className="map-tabs" aria-label="地图选择">
+              {detail.maps.map((mapNumber) => (
+                <button
+                  className={mapNumber === detail.selectedMap ? "map-chip active" : "map-chip"}
+                  key={mapNumber}
+                  onClick={() => onSelectMap(mapNumber)}
+                  type="button"
+                >
+                  地图 {mapNumber}
+                </button>
+              ))}
+            </span>
           </div>
 
-          <section className="score-shell" aria-label="比赛状态占位">
+          <section className="score-shell" aria-label="比赛状态">
             <div className="team-score">
-              <small>队伍一</small>
+              <small>天辉</small>
               <strong>{match.teamOneName || "待确认"}</strong>
-              <span>状态待接入</span>
+              <span>{gameState ? `${gameState.radiantKills ?? "—"} 击杀 · ${gameState.radiantNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
             <div className="live-axis">
               <Pulse aria-hidden size={27} weight="duotone" />
-              <strong>实时状态待接入</strong>
-              <small>比分、时钟与经济将在 LiveMatchContext 接入后显示</small>
+              <strong>{gameState ? formatGameTime(gameState.gameTimeSeconds) : "实时状态待接入"}</strong>
+              <small>{gameState ? `${gameState.source === "manual_correction" ? "人工修正" : "Vision"} · 经济差 ${gameState.networthLead > 0 ? "+" : ""}${gameState.networthLead.toLocaleString("zh-CN")}` : "录入时钟、经济与击杀后显示"}</small>
             </div>
             <div className="team-score team-score-away">
-              <small>队伍二</small>
+              <small>夜魇</small>
               <strong>{match.teamTwoName || "待确认"}</strong>
-              <span>状态待接入</span>
+              <span>{gameState ? `${gameState.direKills ?? "—"} 击杀 · ${gameState.direNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
           </section>
 
@@ -83,10 +123,35 @@ export function MatchDetailShell({ match, asOf }: { match: LiveMatchSummary; asO
           <div className="signal-strip">
             <span><Coins aria-hidden size={18} />赔率来源 RayBet</span>
             {match.latestOdds ? <Freshness observedAt={match.latestOdds.observedAt} now={asOfTimestamp} /> : <span className="missing-signal">无完整赔率组</span>}
-            <span><Broadcast aria-hidden size={18} />签名流地址不通过公共 API 暴露</span>
+            <span>
+              <Broadcast aria-hidden size={18} />
+              {detail.streamStatus?.available ? "直播流可用" : "直播流未就绪"}
+            </span>
+            {detail.streamStatus ? (
+              <Freshness observedAt={detail.streamStatus.observedAt} now={asOfTimestamp} />
+            ) : null}
           </div>
+
+          {detail.selectedMap ? (
+            <LiveInputWorkspace
+              contextKey={`${match.matchId}:${detail.selectedMap}`}
+              state={liveInput.state}
+              mutation={liveInput.mutation}
+              onSaveDraft={liveInput.saveDraft}
+              onLockDraft={liveInput.lockDraft}
+              onCorrectGameState={liveInput.correctGameState}
+            />
+          ) : null}
         </main>
-        <ReadinessPanel readiness={match.readiness} />
+        <aside className="decision-rail">
+          <RoshPanel
+            rosh={rosh}
+            draftLocked={liveInput.state.kind === "ready" && Boolean(liveInput.state.draft?.isLocked)}
+          />
+          <StrategyPanel strategy={strategy} />
+          <ReplayPanel state={replay} />
+          <ReadinessPanel readiness={detail.readiness} />
+        </aside>
       </div>
     </div>
   );

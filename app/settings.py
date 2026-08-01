@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from math import isfinite
 
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 DATABASE_URL_ENV = "DATABASE_URL"
 REQUIRED_DRIVER = "postgresql+psycopg"
+STRATZ_API_TOKEN_ENV = "STRATZ_API_TOKEN"
+STRATZ_TIMEOUT_ENV = "STRATZ_REQUEST_TIMEOUT_SECONDS"
 
 
 class SettingsError(ValueError):
@@ -46,10 +49,27 @@ def require_database_url(
 @dataclass(frozen=True, slots=True)
 class Settings:
     database_url: URL
+    stratz_api_token: str | None = field(repr=False)
+    stratz_request_timeout_seconds: float
 
     @classmethod
     def from_environment(
         cls,
         environ: Mapping[str, str] | None = None,
     ) -> Settings:
-        return cls(database_url=require_database_url(environ=environ))
+        source = os.environ if environ is None else environ
+        token = source.get(STRATZ_API_TOKEN_ENV, "").strip() or None
+        raw_timeout = source.get(STRATZ_TIMEOUT_ENV, "10").strip()
+        try:
+            timeout = float(raw_timeout)
+        except ValueError as error:
+            raise SettingsError(
+                f"{STRATZ_TIMEOUT_ENV} must be a positive number"
+            ) from error
+        if timeout <= 0 or not isfinite(timeout):
+            raise SettingsError(f"{STRATZ_TIMEOUT_ENV} must be a positive number")
+        return cls(
+            database_url=require_database_url(environ=source),
+            stratz_api_token=token,
+            stratz_request_timeout_seconds=timeout,
+        )

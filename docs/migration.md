@@ -2,7 +2,7 @@
 
 This repository is the new independent `dota2-live-intelligence` project. The legacy `dota2-predictor` repository and its PostgreSQL data remain in place as historical implementation and rollback reference. This project is not a trimmed copy of the legacy runtime.
 
-## Implemented first slice
+## Implemented slices
 
 - Python 3.11 project and React/TypeScript/Vite application skeletons;
 - PostgreSQL-only `DATABASE_URL` validation and engine/session boundaries;
@@ -12,22 +12,27 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - causal, paginated `GET /api/matches` with complete-odds freshness/readiness;
 - minimal operator UI for the live-match list and detail placeholder;
 - backend lint/type/unit/PostgreSQL CI, frontend test/build CI, and secret scanning.
+- standalone RayBet Match Collector with paginated match-type discovery, strict head-to-head normalization, safe evidence, idempotent causal upsert, `--once`, explicit polling, and bounded request backoff;
+- standalone live Odds Collector with per-match isolation, supported complete-group validation, source/receipt times, atomic idempotent writes, `--once`, and explicit live polling.
+- process-local RayBet stream resolution with strict URL validation, short TTL caching, per-match backoff, safe append-only availability observations, and no public capability serialization;
+- causal match/map detail APIs and a React workspace that switches maps while showing map-specific complete odds and stream readiness.
+- phase 3 manual draft save/read/lock APIs with strict ten-slot validation, causal reads, loopback write protection, advisory version allocation, and append-only locking.
+- phase 3 manual game-state correction/read APIs with legacy-contract validation, causal manual authority, loopback write protection, derived net-worth lead, and append-only persistence.
+- phase 3 operator UI for fixed-position draft entry, duplicate hero/player prevention, version locking, and source-labeled game-state corrections.
+- phase 3 append-only Vision V2 observation contract with a tested confidence acceptance boundary, digest-only evidence, and no zero snapshot for unreadable frames.
+- phase 3 Vision worker with process-local HLS capture, explicit supported HUD layouts, clock/kill/advantage-bucket recognition, two-frame confirmation, content hashing, and per-match isolation.
+- first causal `LiveMatchContextBuilder` with complete fresh odds, locked draft selection, manual-over-accepted-Vision authority, safe stream status, stable blockers, and replayable input references.
+- Vision exact-or-bucket economy evidence contract that retains verified legacy advantage buckets as display-only without inventing team totals.
+- Phase 4 R.O.S.H. V2 domain/service/repository foundation with signed relative scores, source timing, evidence hashes, locked-draft identity, causal reads, and append-only persistence.
+- selective STRATZ R.O.S.H. transport and verified lineup scoring with safe retry/error boundaries, pure fallback unless player coverage is 10/10, and loopback-only read/run APIs.
+- Phase 4 deterministic `live-strategy/1.0.0` with four focused rules, causal aggregation, replayable append-only recommendation persistence, loopback read/evaluate APIs, a standalone Strategy worker, and R.O.S.H./Strategy operator panels.
+- Phase 5 code deliverables: Postmatch worker, strict RayBet/OpenDota winner reconciliation, append-only strategy evaluations, replay API/panel, safe worker health, a causal comparison script, and deployment/cutover/rollback documentation.
 
-This slice reads adopted business data. It does not replace existing collectors or make the new project the sole database writer.
+The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- RayBet match and odds collectors;
-- process-local stream resolution;
-- match/map detail APIs;
-- manual draft and game-state correction workflows;
-- Vision capture and observations;
-- full `LiveMatchContextBuilder`;
-- R.O.S.H. analysis;
-- strategy rules, recommendations, and persistence;
-- post-match ingestion and evaluation;
-- replay and health UI;
-- production container images and worker supervision;
+- exact team-total Vision recognition fixtures and accepted-state production;
 - legacy cutover or freeze.
 
 No real-money betting endpoint, shadow-order engine, settlement engine, browser extension, offline training platform, event-intelligence platform, email notification system, or governance workflow has been migrated.
@@ -40,4 +45,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Continue migration stage 2 by implementing the RayBet match collector against the existing `raybet_matches` contract, with idempotent writes, per-match error isolation, safe logs, `--once` support, and focused PostgreSQL integration coverage. Then add the odds collector and process-local stream resolver before expanding the UI beyond its current shell.
+Complete the deployment-side acceptance: one real series, exclusive-writer cutover, rollback rehearsal, and legacy freeze/tag. Development code must not claim these operational actions were performed. Exact team-total Vision recognition remains a fail-closed enhancement.

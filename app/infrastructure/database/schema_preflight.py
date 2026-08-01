@@ -6,7 +6,10 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
+    Boolean,
+    DateTime,
     Float,
     Integer,
     SmallInteger,
@@ -17,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0001_adopt_existing_postgres"
+DLI_REVISION = "0008_worker_health_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -29,12 +32,27 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "radiant_team_id": BigInteger,
         "dire_team_id": BigInteger,
         "start_time": BigInteger,
+        "leagueid": BigInteger,
+        "radiant_win": Boolean,
+        "duration": Integer,
+        "radiant_score": Integer,
+        "dire_score": Integer,
+        "fetched_at": DateTime,
+    },
+    "match_players": {
+        "match_id": BigInteger,
+        "hero_id": BigInteger,
+        "is_radiant": Boolean,
     },
     "teams": {
         "team_id": BigInteger,
         "name": Text,
         "tag": Text,
         "logo_url": Text,
+    },
+    "leagues": {
+        "leagueid": BigInteger,
+        "name": Text,
     },
     "heroes": {
         "hero_id": BigInteger,
@@ -51,20 +69,26 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "scheduled_at": Text,
         "best_of": Integer,
         "status": Text,
+        "live_url": Text,
+        "raw_json": Text,
         "updated_at": Text,
     },
     "odds_snapshots": {
         "id": BigInteger,
         "raybet_match_id": Text,
+        "odds_id": Text,
         "odds_group_id": Text,
         "received_at": Text,
         "price": Float,
+        "status": Text,
         "market_type": Text,
         "period": Text,
         "side": Text,
+        "line": Float,
         "outcome_key": Text,
-        "status": Text,
         "supported": SmallInteger,
+        "last_update": Text,
+        "raw_json": Text,
     },
     "live_draft_mappings": {
         "raybet_match_id": Text,
@@ -74,7 +98,10 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "side": Text,
         "position": Integer,
         "hero_id": BigInteger,
+        "player_id": BigInteger,
+        "source": Text,
         "is_locked": SmallInteger,
+        "created_by": Text,
         "created_at": Text,
     },
     "live_game_snapshots": {
@@ -84,14 +111,151 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "game_time_seconds": Integer,
         "radiant_networth": BigInteger,
         "dire_networth": BigInteger,
+        "networth_lead": BigInteger,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "vision_confidence": Float,
+        "screenshot_path": Text,
         "source": Text,
         "captured_at": Text,
+        "created_by": Text,
+        "created_at": Text,
+    },
+}
+
+RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
+    "stream_observations_v2": {
+        "observation_id": BigInteger,
+        "raybet_match_id": Text,
+        "available": SmallInteger,
+        "source": Text,
+        "error_code": Text,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "vision_observations_v2": {
+        "observation_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "game_time_seconds": Integer,
+        "radiant_networth": BigInteger,
+        "dire_networth": BigInteger,
+        "networth_advantage_side": Text,
+        "networth_advantage_min": BigInteger,
+        "networth_advantage_max": BigInteger,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "is_paused": Boolean,
+        "confidence": Float,
+        "acceptance": Text,
+        "frame_sha256": String,
+        "captured_at": DateTime,
+        "created_at": DateTime,
+    },
+    "rosh_analyses_v2": {
+        "analysis_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "draft_version": Integer,
+        "formula_version": Text,
+        "relative_advantage_score": Float,
+        "radiant_score": Float,
+        "dire_score": Float,
+        "advantage_side": Text,
+        "confidence": Float,
+        "scoring_mode": Text,
+        "player_coverage_count": Integer,
+        "source_week": BigInteger,
+        "cache_week_start": BigInteger,
+        "source_observed_at": DateTime,
+        "factors_json": JSON,
+        "source_ref_json": JSON,
+        "input_hash": String,
+        "evidence_hash": String,
+        "analyzed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "strategy_recommendations_v2": {
+        "recommendation_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "strategy_version": Text,
+        "action": Text,
+        "recommended_side": Text,
+        "market_type": Text,
+        "minimum_price": Float,
+        "observed_price": Float,
+        "model_probability": Float,
+        "market_probability": Float,
+        "edge": Float,
+        "confidence": Float,
+        "risk_level": Text,
+        "reasons_json": JSON,
+        "warnings_json": JSON,
+        "context_ref_json": JSON,
+        "context_hash": String,
+        "decided_at": DateTime,
+        "created_at": DateTime,
+    },
+    "postmatch_results_v2": {
+        "result_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "draft_version": Integer,
+        "status": Text,
+        "winner_side": Text,
+        "raybet_winner_side": Text,
+        "opendota_winner_side": Text,
+        "dota_match_id": BigInteger,
+        "duration_seconds": Integer,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "blockers_json": JSON,
+        "raybet_evidence_hash": String,
+        "opendota_evidence_hash": String,
+        "input_hash": String,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "strategy_evaluations_v2": {
+        "evaluation_id": BigInteger,
+        "recommendation_id": BigInteger,
+        "result_id": BigInteger,
+        "dota_match_id": BigInteger,
+        "final_winner_side": Text,
+        "recommendation_correct": Boolean,
+        "closing_price": Float,
+        "maximum_favorable_price": Float,
+        "maximum_adverse_price": Float,
+        "result_json": JSON,
+        "evaluated_at": DateTime,
+        "created_at": DateTime,
+    },
+    "worker_health_v2": {
+        "component": Text,
+        "status": Text,
+        "heartbeat_at": DateTime,
+        "last_success_at": DateTime,
+        "last_error_at": DateTime,
+        "error_code": Text,
+        "details_json": JSON,
     },
 }
 
 APPEND_ONLY_TRIGGERS = {
     "live_draft_mappings": "live_draft_mappings_append_only",
     "live_game_snapshots": "live_game_snapshots_append_only",
+}
+RUNTIME_APPEND_ONLY_TRIGGERS = {
+    "stream_observations_v2": "stream_observations_v2_append_only",
+    "vision_observations_v2": "vision_observations_v2_append_only",
+    "rosh_analyses_v2": "rosh_analyses_v2_append_only",
+    "strategy_recommendations_v2": "strategy_recommendations_v2_append_only",
+    "postmatch_results_v2": "postmatch_results_v2_append_only",
+    "strategy_evaluations_v2": "strategy_evaluations_v2_append_only",
+}
+REQUIRED_UNIQUE_CONSTRAINTS = {
+    "odds_snapshots": frozenset({"raybet_match_id", "odds_id", "received_at"}),
 }
 
 
@@ -187,21 +351,23 @@ def inventory_schema(bind: Engine | Connection) -> SchemaInventory:
             )
             for index in inspector.get_indexes(table_name, schema="public")
         )
-        tables.append(
-            TableInventory(name=table_name, columns=columns, indexes=indexes)
-        )
+        tables.append(TableInventory(name=table_name, columns=columns, indexes=indexes))
 
     with _connection(bind) as connection:
-        metadata = connection.execute(
-            text(
-                """
+        metadata = (
+            connection.execute(
+                text(
+                    """
                 SELECT
                     current_database() AS database,
                     current_setting('server_version') AS server_version,
                     current_setting('transaction_read_only') = 'on' AS read_only
                 """
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
     return SchemaInventory(
         database=str(metadata["database"]),
         dialect=inspector.dialect.name,
@@ -296,6 +462,59 @@ def run_preflight(
                 )
             )
 
+        if require_dli_revision:
+            for table_name, required_columns in RUNTIME_REQUIRED_COLUMNS.items():
+                exists = table_name in table_names
+                checks.append(
+                    _check(
+                        f"schema.table.{table_name}",
+                        exists,
+                        f"required DLI table {table_name} exists",
+                        {},
+                    )
+                )
+                if not exists:
+                    continue
+                reflected = {
+                    str(column["name"]): column["type"]
+                    for column in inspector.get_columns(table_name, schema="public")
+                }
+                missing = sorted(set(required_columns) - set(reflected))
+                incompatible = sorted(
+                    column_name
+                    for column_name, expected_type in required_columns.items()
+                    if column_name in reflected
+                    and not _compatible_type(reflected[column_name], expected_type)
+                )
+                checks.append(
+                    _check(
+                        f"schema.columns.{table_name}",
+                        not missing and not incompatible,
+                        f"required columns for {table_name} are compatible",
+                        {"missing": missing, "incompatible": incompatible},
+                    )
+                )
+
+        for table_name, required_unique_columns in REQUIRED_UNIQUE_CONSTRAINTS.items():
+            unique_column_sets: set[frozenset[str]] = set()
+            if table_name in table_names:
+                reflected_constraints = inspector.get_unique_constraints(
+                    table_name, schema="public"
+                )
+                unique_column_sets = {
+                    frozenset(str(column) for column in constraint["column_names"])
+                    for constraint in reflected_constraints
+                    if constraint.get("column_names")
+                }
+            checks.append(
+                _check(
+                    f"schema.unique.{table_name}",
+                    required_unique_columns in unique_column_sets,
+                    f"idempotency constraint for {table_name} is installed",
+                    {"required_columns": sorted(required_unique_columns)},
+                )
+            )
+
         legacy_version_exists = LEGACY_VERSION_TABLE in table_names
         checks.append(
             _check(
@@ -343,6 +562,16 @@ def run_preflight(
                     {"required_trigger": trigger_name},
                 )
             )
+        if require_dli_revision:
+            for table_name, trigger_name in RUNTIME_APPEND_ONLY_TRIGGERS.items():
+                checks.append(
+                    _check(
+                        f"schema.append_only.{table_name}",
+                        trigger_name in triggers.get(table_name, set()),
+                        f"append-only trigger for {table_name} is installed",
+                        {"required_trigger": trigger_name},
+                    )
+                )
 
         conflicting_writers = tuple(_active_writer_applications(connection))
         checks.append(
@@ -423,16 +652,21 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
             WHERE namespace.nspname = 'public'
               AND NOT trigger.tgisinternal
               AND relation.relname IN (
-                  'live_draft_mappings', 'live_game_snapshots'
+                  'live_draft_mappings',
+                  'live_game_snapshots',
+                  'stream_observations_v2',
+                  'vision_observations_v2',
+                  'rosh_analyses_v2',
+                  'strategy_recommendations_v2',
+                  'postmatch_results_v2',
+                  'strategy_evaluations_v2'
               )
             """
         )
     ).mappings()
     result: dict[str, set[str]] = {}
     for row in rows:
-        result.setdefault(str(row["table_name"]), set()).add(
-            str(row["trigger_name"])
-        )
+        result.setdefault(str(row["table_name"]), set()).add(str(row["trigger_name"]))
     return result
 
 
