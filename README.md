@@ -105,13 +105,33 @@ The Match Collector reads RayBet match types 3, 1, and 2. The Odds Collector rea
 
 The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never persisted or logged.
 
-`StreamResolver` refreshes an allowlisted HTTPS HLS capability from the RayBet odds response and keeps it only in its instance cache for a short TTL. The append-only `stream_observations_v2` table records availability, source, observation time, and a stable error code without any URL field. It is an internal capability for the future Vision worker, not a public route.
+`StreamResolver` refreshes an allowlisted HTTPS HLS capability from the RayBet odds response and keeps it only in its instance cache for a short TTL. The append-only `stream_observations_v2` table records availability, source, observation time, and a stable error code without any URL field. The Vision worker consumes the capability in-process; it is never a public route.
 
 Manual draft writes are loopback-only. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
 
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
 
 R.O.S.H. runs are loopback-only and require the latest manual draft to be locked. The STRATZ client performs the three verified lineup requests with bounded 429/5xx retry, uses player adjustment only with 10/10 player-stat coverage, and persists only normalized scores, timing, factors, and SHA-256 evidence references. Missing `STRATZ_API_TOKEN` blocks new runs without blocking causal reads of existing analyses. No token, authorization header, GraphQL payload, probability, stake, or order is persisted or returned.
+
+## Vision worker
+
+Run a bounded capture/recognition cycle after the Match Collector has stored an explicit current map:
+
+```powershell
+& $python -m workers.vision --once --layout standard_dota_hud_1080p
+if ($LASTEXITCODE -ne 0) { throw "Vision worker failed with exit code $LASTEXITCODE" }
+```
+
+Run continuously as a separate deployment process:
+
+```powershell
+& $python -m workers.vision --interval 5 --layout standard_dota_hud_1080p
+if ($LASTEXITCODE -ne 0) { throw "Vision worker exited with code $LASTEXITCODE" }
+```
+
+Supported explicit layouts are `standard_dota_hud_1080p`, `epl_masters_live_1080p`, and `wxc_gotf_2026_live_1080p`. Each match is isolated. The worker resolves an allowlisted HLS URL process-locally, confirms two compatible frames, rejects black/replay frames, and hashes frame pixels plus shape/dtype. It never persists a frame, frame path, signed URL, or raw OCR output.
+
+The verified legacy HUD exposes a net-worth advantage bucket rather than exact team totals. These observations persist as `display_only` with clock and optional kills; the system never invents team totals. Pause remains `None` because a repeated clock cannot distinguish a paused game from a frozen stream. Only a future recognizer that supplies exact totals at confidence `0.9` or greater can create an accepted Vision state for strategy context.
 
 The selected-map workspace exposes both manual inputs. Draft positions are fixed at 1–5 per side, duplicate heroes and non-null players are rejected before submission, and locked versions are visually distinct. The game-state editor appends clock, economy, and optional kills and labels the resulting manual/Vision source and confidence. Numeric IDs remain explicit until authoritative team, hero, and player lookup endpoints are added.
 
@@ -136,10 +156,10 @@ Vite serves the UI at `http://127.0.0.1:5173` and proxies `/api` to the loopback
 Backend:
 
 ```powershell
-& $python -m ruff check app migrations scripts tests workers
+& $python -m ruff check app migrations scripts tests vision workers
 if ($LASTEXITCODE -ne 0) { throw "ruff failed with exit code $LASTEXITCODE" }
 
-& $python -m mypy app scripts workers
+& $python -m mypy app scripts vision workers
 if ($LASTEXITCODE -ne 0) { throw "mypy failed with exit code $LASTEXITCODE" }
 
 & $python -m pytest -q -m 'not postgres'
@@ -176,7 +196,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- The accepted/display-only Vision persistence boundary supports exact totals or diagnostic-only advantage buckets, but frame capture and recognition workers are not wired yet. There is no strategy worker or post-match worker.
+- The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent. There is no strategy worker or post-match worker.
 - STRATZ R.O.S.H. transport, scoring, persistence, and causal read/run routes exist, but R.O.S.H. UI remains absent. Strategy, replay, and component-health routes are absent.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The first causal `LiveMatchContextBuilder` is implemented. R.O.S.H. context, strategy engine, recommendation persistence, and post-match evaluation are not implemented.

@@ -20,6 +20,7 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - phase 3 manual game-state correction/read APIs with legacy-contract validation, causal manual authority, loopback write protection, derived net-worth lead, and append-only persistence.
 - phase 3 operator UI for fixed-position draft entry, duplicate hero/player prevention, version locking, and source-labeled game-state corrections.
 - phase 3 append-only Vision V2 observation contract with a tested confidence acceptance boundary, digest-only evidence, and no zero snapshot for unreadable frames.
+- phase 3 Vision worker with process-local HLS capture, explicit supported HUD layouts, clock/kill/advantage-bucket recognition, two-frame confirmation, content hashing, and per-match isolation.
 - first causal `LiveMatchContextBuilder` with complete fresh odds, locked draft selection, manual-over-accepted-Vision authority, safe stream status, stable blockers, and replayable input references.
 - Vision exact-or-bucket economy evidence contract that retains verified legacy advantage buckets as display-only without inventing team totals.
 - Phase 4 R.O.S.H. V2 domain/service/repository foundation with signed relative scores, source timing, evidence hashes, locked-draft identity, causal reads, and append-only persistence.
@@ -29,7 +30,7 @@ The collectors are implemented and verified but do not authorize concurrent lega
 
 ## Not implemented
 
-- Vision capture and HUD recognition worker wiring;
+- exact team-total Vision recognition fixtures and accepted-state production;
 - R.O.S.H. operator UI;
 - strategy rules, recommendations, and persistence;
 - post-match ingestion and evaluation;
@@ -47,4 +48,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Finish phase 3 by wiring Vision capture/HUD recognition to the accepted observation boundary. Then complete phase 4 with deterministic strategy rules, recommendation persistence, and the strategy workspace.
+Complete phase 4 with deterministic strategy rules, recommendation persistence, and the strategy workspace. Exact team-total Vision recognition remains a fail-closed enhancement; current bucket evidence is intentionally diagnostic-only.

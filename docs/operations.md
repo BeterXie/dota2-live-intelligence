@@ -2,18 +2,21 @@
 
 ## Current processes
 
-Four independent developer processes are available in this slice:
+Five independent developer processes are available in this slice:
 
 - `python -m app.main`: loopback FastAPI service on port 8000;
 - `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
 - `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
 - `python -m workers.odds_collector`: complete live-odds group collection and persistence.
+- `python -m workers.vision`: process-local HLS capture, HUD recognition, and append-only Vision observations.
 
-The stream resolver is an internal instance-level capability for the future Vision process, not another service and not an API endpoint. The Vision observation persistence/acceptance boundary exists, but capture is not wired into a worker yet. There is no strategy or post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
+The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. The Vision worker supports `--once`, an explicit interval/layout, per-match isolation, content-based frame digests, and no raw-frame persistence. There is no strategy or post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
 
 The API also exposes causal R.O.S.H. reads and a loopback-only manual run endpoint. Existing analyses remain readable without `STRATZ_API_TOKEN`; new runs fail with `rosh.stratz_not_configured` until the token is present in the API process environment. STRATZ retries only bounded network, 429, 5xx, and explicitly retryable GraphQL failures. Logs and API errors contain stable categories, never authorization headers or response payloads.
 
 Unreadable frames produce no game-state observation. Recognized frames below confidence `0.9` are persisted as `display_only`; they must not enter strategy context. Evidence is a SHA-256 digest only, never a frame path, raw image, or stream capability.
+
+The current HUD recognizer emits verified economy advantage buckets, not exact team totals, so its observations remain `display_only` regardless of OCR confidence. It may include confirmed clock and kill values. Pause is intentionally unavailable rather than inferred from a repeated clock. Explicit supported layouts are selected with `--layout`; an unknown layout fails startup.
 
 `docker-compose.yml` currently defines only `postgres-integration` under the `integration` profile. It is a disposable PostgreSQL management connection for integration tests, not the existing runtime database and not a production deployment definition. API and frontend container images do not exist in this slice.
 

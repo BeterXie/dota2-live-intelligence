@@ -28,7 +28,7 @@ The latest manual draft endpoint is also causal: it selects only complete ten-sl
 
 The game-state endpoint selects only legacy snapshots captured at or before `as_of`. A manual correction has authority over legacy Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history.
 
-New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted observations enter the context builder. The V2 contract adds optional pause state and digest-only frame evidence.
+New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted exact-total observations enter the context builder. The worker currently recognizes clock, optional kills, and an economy advantage bucket from two compatible non-replay frames; bucket-only evidence is always display-only. Pause remains unavailable rather than being guessed from a repeated clock. Frame evidence is a content SHA-256 only.
 
 `LiveMatchContextBuilder.build(match_id, map_number, as_of)` now:
 
