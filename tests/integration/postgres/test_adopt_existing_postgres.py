@@ -24,6 +24,7 @@ from app.domain.streams import StreamStatus
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
+    GameStateRepository,
     HeroRepository,
     MatchRepository,
     OddsRepository,
@@ -32,6 +33,7 @@ from app.infrastructure.database.repositories import (
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
 from app.services.drafts import DraftService
+from app.services.game_states import GameStateService
 from app.settings import require_database_url
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -199,7 +201,18 @@ def _create_legacy_contract(engine: Engine) -> None:
             source text NOT NULL,
             captured_at text NOT NULL,
             created_by text,
-            created_at text NOT NULL
+            created_at text NOT NULL,
+            CONSTRAINT uq_live_game_snapshot_observation
+                UNIQUE (raybet_match_id, map_number, captured_at, source),
+            CHECK (map_number BETWEEN 1 AND 5),
+            CHECK (game_time_seconds >= 0),
+            CHECK (radiant_networth >= 0),
+            CHECK (dire_networth >= 0),
+            CHECK (networth_lead = radiant_networth - dire_networth),
+            CHECK (radiant_kills IS NULL OR radiant_kills >= 0),
+            CHECK (dire_kills IS NULL OR dire_kills >= 0),
+            CHECK (vision_confidence BETWEEN 0 AND 1),
+            CHECK (source IN ('vision', 'manual_correction'))
         )
         """,
         """
@@ -619,6 +632,114 @@ def test_manual_draft_save_and_lock_are_append_only(
                         WHERE raybet_match_id = 'match-1' AND version = 1
                         """
                     )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_game_state_causal_authority_and_append_only_contract(
+    adopted_engine: Engine,
+) -> None:
+    repository = GameStateRepository(create_session_factory(adopted_engine))
+    service = GameStateService(repository)
+    first_vision_at = datetime(2026, 8, 1, 13, 0, tzinfo=UTC)
+    manual_at = datetime(2026, 8, 1, 13, 5, tzinfo=UTC)
+    latest_vision_at = datetime(2026, 8, 1, 13, 10, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO live_game_snapshots (
+                    raybet_match_id, map_number, game_time_seconds,
+                    radiant_networth, dire_networth, networth_lead,
+                    radiant_kills, dire_kills, vision_confidence,
+                    screenshot_path, source, captured_at, created_by, created_at
+                ) VALUES
+                    ('state-match', 1, 540, 18000, 17500, 500, 8, 6, 0.95,
+                     'safe-frame-ref', 'vision', :first_at, NULL, :first_at),
+                    ('state-match', 1, 660, 22000, 21000, 1000, 12, 9, 0.98,
+                     'safe-frame-ref-2', 'vision', :latest_at, NULL, :latest_at)
+                """
+            ),
+            {
+                "first_at": first_vision_at.isoformat(),
+                "latest_at": latest_vision_at.isoformat(),
+            },
+        )
+
+    corrected = service.correct(
+        "state-match",
+        1,
+        game_time_seconds=600,
+        radiant_networth=20_000,
+        dire_networth=18_500,
+        radiant_kills=10,
+        dire_kills=7,
+        actor="operator",
+        captured_at=manual_at,
+    )
+
+    before_manual = repository.latest(
+        "state-match",
+        1,
+        as_of=datetime(2026, 8, 1, 13, 4, tzinfo=UTC),
+    )
+    after_newer_vision = repository.latest(
+        "state-match",
+        1,
+        as_of=datetime(2026, 8, 1, 13, 11, tzinfo=UTC),
+    )
+
+    assert before_manual is not None and before_manual.source == "vision"
+    assert before_manual.captured_at == first_vision_at
+    assert after_newer_vision == corrected
+    assert corrected.source == "manual_correction"
+    assert corrected.networth_lead == 1_500
+    with adopted_engine.connect() as connection:
+        manual_row = (
+            connection.execute(
+                text(
+                    """
+                SELECT networth_lead, vision_confidence, screenshot_path, source
+                FROM live_game_snapshots
+                WHERE snapshot_id = :snapshot_id
+                """
+                ),
+                {"snapshot_id": corrected.snapshot_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert dict(manual_row) == {
+            "networth_lead": 1_500,
+            "vision_confidence": 1.0,
+            "screenshot_path": None,
+            "source": "manual_correction",
+        }
+        assert (
+            connection.execute(
+                text(
+                    """
+                SELECT COUNT(*) FROM live_game_snapshots
+                WHERE raybet_match_id = 'state-match' AND map_number = 1
+                """
+                )
+            ).scalar_one()
+            == 3
+        )
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE live_game_snapshots SET game_time_seconds = 601
+                        WHERE snapshot_id = :snapshot_id
+                        """
+                    ),
+                    {"snapshot_id": corrected.snapshot_id},
                 )
         finally:
             transaction.rollback()

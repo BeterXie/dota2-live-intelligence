@@ -57,10 +57,13 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
 - `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
 - `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
+- `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
-- The API remains read-only; collector writes stay in standalone worker processes.
+- API writes are limited to loopback-only manual draft and game-state endpoints; collector writes stay in standalone worker processes.
+
+The reused game-state contract comes from legacy revision `20260801_0020`: maps are limited to 1–5, game time is non-negative, and source values are `vision` or `manual_correction`. The legacy monitor route and `live_betting.live_match_state` remain known readers/writers. DLI uses the same values and columns, does not update legacy rows, and relies on the existing append-only trigger. The reused table has no pause field, so pause observations require the later Vision V2 contract rather than overloading an existing column.
 
 ## Reused-table collector compatibility
 

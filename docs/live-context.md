@@ -1,6 +1,6 @@
 # Current causal-read boundary
 
-The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. There is no draft, dynamic game state, Vision, R.O.S.H., or strategy context builder yet. Safe stream status is now available, while the signed capability stays process-local.
+The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. Causal draft and dynamic game-state reads now exist, but there is no Vision V2 acceptance boundary, R.O.S.H., or strategy context builder yet. Safe stream status is available, while the signed capability stays process-local.
 
 The current match-list application service establishes the first causal boundary:
 
@@ -25,5 +25,7 @@ Current exclusions are intentional:
 - no strategy evaluation is triggered by the API read.
 
 The latest manual draft endpoint is also causal: it selects only complete ten-slot versions created at or before `as_of`. Drafts remain separate from match detail until the phase 3 context builder applies the locked-version authority rule.
+
+The game-state endpoint selects only snapshots captured at or before `as_of`. A manual correction has authority over Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history. The current reused table can represent clock, economy, and optional kills, but not pause state. Vision confidence acceptance and pause observations remain part of the upcoming Vision V2/context-builder slice.
 
 When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.

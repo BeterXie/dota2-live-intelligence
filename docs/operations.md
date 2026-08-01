@@ -37,6 +37,8 @@ The process-local resolver uses a short TTL and per-match backoff. It validates 
 
 Manual draft save/lock endpoints accept requests only when the direct client address is loopback. They are application writes, not process-control endpoints, and each successful call appends a complete version.
 
+Manual game-state correction endpoints have the same loopback restriction. Each correction appends a normalized `manual_correction` row with confidence `1.0` and no screenshot path; causal reads never request external data and never mutate Vision history.
+
 ## Recovery
 
 - If preflight reports schema incompatibility, stop and inspect its failed check codes. Do not mutate legacy tables speculatively.

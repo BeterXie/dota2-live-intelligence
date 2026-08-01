@@ -94,8 +94,15 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "game_time_seconds": Integer,
         "radiant_networth": BigInteger,
         "dire_networth": BigInteger,
+        "networth_lead": BigInteger,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "vision_confidence": Float,
+        "screenshot_path": Text,
         "source": Text,
         "captured_at": Text,
+        "created_by": Text,
+        "created_at": Text,
     },
 }
 

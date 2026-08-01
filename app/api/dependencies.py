@@ -6,6 +6,7 @@ from typing import cast
 from fastapi import HTTPException, Request
 
 from app.services.drafts import DraftService
+from app.services.game_states import GameStateService
 from app.services.matches import MatchService
 
 
@@ -21,6 +22,13 @@ def get_draft_service(request: Request) -> DraftService:
     if configured is None:
         raise RuntimeError("draft service was not initialized")
     return cast(DraftService, configured)
+
+
+def get_game_state_service(request: Request) -> GameStateService:
+    configured = getattr(request.app.state, "game_state_service", None)
+    if configured is None:
+        raise RuntimeError("game state service was not initialized")
+    return cast(GameStateService, configured)
 
 
 def require_loopback(request: Request) -> None:
