@@ -68,9 +68,21 @@ def test_raybet_final_requires_complete_settled_winner_group() -> None:
     pending = parse_raybet_map_final(
         pending_payload, 1, match_id="41", team_ids=(11, 22), observed_at=NOW
     )
+    duplicate_payload = _payload()
+    duplicate_odds = duplicate_payload["odds"]
+    assert isinstance(duplicate_odds, list)
+    duplicate_odds.append(dict(duplicate_odds[0]))
+    conflict = parse_raybet_map_final(
+        duplicate_payload,
+        1,
+        match_id="41",
+        team_ids=(11, 22),
+        observed_at=NOW,
+    )
 
     assert confirmed.status == "confirmed" and confirmed.winner_side == "team_one"
     assert pending.status == "pending"
+    assert conflict.status == "conflict"
     assert len(confirmed.evidence_hash) == 64
 
 

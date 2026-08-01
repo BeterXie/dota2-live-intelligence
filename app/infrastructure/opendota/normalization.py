@@ -75,8 +75,22 @@ def normalize_exact_match(
         raise ValueError("postmatch.opendota_result_invalid")
     if type(dire_score) is not int or dire_score < 0:
         raise ValueError("postmatch.opendota_result_invalid")
+    evidence = {
+        "schema": "dli_opendota_result_v1",
+        "match_id": match_id,
+        "radiant_team_id": radiant_team_id,
+        "dire_team_id": dire_team_id,
+        "leagueid": identity.league_id,
+        "start_time": start_time,
+        "radiant_win": radiant_win,
+        "duration": duration,
+        "radiant_score": radiant_score,
+        "dire_score": dire_score,
+        "radiant_heroes": list(radiant_heroes),
+        "dire_heroes": list(dire_heroes),
+    }
     digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+        json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return OpenDotaMatchObservation(
         match_id,

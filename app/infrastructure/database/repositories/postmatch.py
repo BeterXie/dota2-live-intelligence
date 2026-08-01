@@ -220,7 +220,9 @@ class PostmatchRepository:
                 session.execute(
                     text(
                         """
-                        SELECT match.match_id, match.radiant_win, match.duration,
+                        SELECT match.match_id, match.radiant_team_id,
+                               match.dire_team_id, match.leagueid, match.start_time,
+                               match.radiant_win, match.duration,
                                match.radiant_score, match.dire_score, match.fetched_at,
                                radiant.name AS radiant_name, dire.name AS dire_name,
                                league.name AS league_name,
@@ -266,7 +268,12 @@ class PostmatchRepository:
         radiant_score = _required_int(row["radiant_score"])
         dire_score = _required_int(row["dire_score"])
         facts = {
+            "schema": "dli_opendota_result_v1",
             "match_id": dota_match_id,
+            "radiant_team_id": _required_int(row["radiant_team_id"]),
+            "dire_team_id": _required_int(row["dire_team_id"]),
+            "leagueid": _required_int(row["leagueid"]),
+            "start_time": _required_int(row["start_time"]),
             "radiant_win": radiant_win,
             "duration": duration,
             "radiant_score": radiant_score,

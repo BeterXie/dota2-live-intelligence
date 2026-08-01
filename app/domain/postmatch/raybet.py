@@ -44,7 +44,10 @@ def parse_raybet_map_final(
     if not isinstance(raw_teams, list):
         return result("pending", "postmatch.raybet_team_missing")
     teams = [item for item in raw_teams if isinstance(item, Mapping)]
-    teams.sort(key=lambda item: int(item.get("pos") or 0))
+    try:
+        teams.sort(key=lambda item: int(item.get("pos") or 0))
+    except (TypeError, ValueError):
+        return result("conflict", "postmatch.raybet_team_conflict")
     if len(teams) != 2 or tuple(item.get("team_id") for item in teams) != team_ids:
         return result("conflict", "postmatch.raybet_team_conflict")
     side_by_team = {team_ids[0]: "team_one", team_ids[1]: "team_two"}
@@ -68,11 +71,20 @@ def parse_raybet_map_final(
             groups.setdefault(group_id, []).append(item)
     for rows in groups.values():
         by_side: dict[str, Mapping[str, object]] = {}
+        invalid_group = False
         for item in rows:
             team_id = item.get("team_id")
-            if type(team_id) is int and team_id in side_by_team:
-                by_side[side_by_team[team_id]] = item
-        if set(by_side) != {"team_one", "team_two"}:
+            if type(team_id) is not int or team_id not in side_by_team:
+                invalid_group = True
+                break
+            side = side_by_team[team_id]
+            if side in by_side:
+                invalid_group = True
+                break
+            by_side[side] = item
+        if invalid_group:
+            return result("conflict", "postmatch.raybet_market_conflict")
+        if len(rows) != 2 or set(by_side) != {"team_one", "team_two"}:
             continue
         flags = {side: item.get("win") for side, item in by_side.items()}
         if any(str(item.get("status") or "") != "5" for item in by_side.values()):

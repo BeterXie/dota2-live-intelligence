@@ -983,6 +983,7 @@ def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
         )
     )
     assert core.dota_match_id == 9001
+    assert core.evidence_hash == "f" * 64
     assert (
         repository.insert_core_match(
             OpenDotaMatchObservation(
