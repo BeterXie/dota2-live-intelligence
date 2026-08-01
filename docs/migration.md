@@ -18,12 +18,12 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - causal match/map detail APIs and a React workspace that switches maps while showing map-specific complete odds and stream readiness.
 - phase 3 manual draft save/read/lock APIs with strict ten-slot validation, causal reads, loopback write protection, advisory version allocation, and append-only locking.
 - phase 3 manual game-state correction/read APIs with legacy-contract validation, causal manual authority, loopback write protection, derived net-worth lead, and append-only persistence.
+- phase 3 operator UI for fixed-position draft entry, duplicate hero/player prevention, version locking, and source-labeled game-state corrections.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- manual draft and game-state operator UI;
 - Vision capture and observations;
 - full `LiveMatchContextBuilder`;
 - R.O.S.H. analysis;
@@ -43,4 +43,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Continue migration phase 3 with the manual draft and game-state operator UI. Then add accepted Vision observations and the first causal `LiveMatchContextBuilder`.
+Continue migration phase 3 with accepted Vision observations and the first causal `LiveMatchContextBuilder`.

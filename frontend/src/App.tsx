@@ -6,6 +6,7 @@ import { MatchListEmpty, MatchListError, MatchListLoading } from "./components/M
 import { MatchDetailShell } from "./components/MatchDetailShell";
 import { MatchList } from "./components/MatchList";
 import { useLiveMatches } from "./hooks/useLiveMatches";
+import { useLiveInput } from "./hooks/useLiveInput";
 import { useMatchDetail } from "./hooks/useMatchDetail";
 
 function formatAsOf(value: string): string {
@@ -41,6 +42,11 @@ export default function App() {
     selectedMatch?.matchId ?? null,
     selectedMap,
     state.kind === "ready" ? state.page.asOf : null,
+  );
+  const liveInput = useLiveInput(
+    detailState.kind === "ready" ? detailState.detail.match.matchId : null,
+    detailState.kind === "ready" ? detailState.detail.selectedMap : null,
+    detailState.kind === "ready" ? detailState.detail.asOf : null,
   );
 
   function selectMatch(matchId: string): void {
@@ -88,6 +94,7 @@ export default function App() {
           {detailState.kind === "ready" ? (
             <MatchDetailShell
               detail={detailState.detail}
+              liveInput={liveInput}
               onSelectMap={setSelectedMap}
             />
           ) : detailState.kind === "error" ? (

@@ -1,22 +1,32 @@
 import { Badge } from "@fluentui/react-components";
 import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
+import type { useLiveInput } from "../hooks/useLiveInput";
 import type { MatchDetail } from "../domain/matches";
 import { Freshness } from "./Freshness";
+import { LiveInputWorkspace } from "./LiveInputWorkspace";
 import { ReadinessPanel } from "./ReadinessPanel";
 
 function formatOdds(value: number): string {
   return value.toFixed(2);
 }
 
+function formatGameTime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export function MatchDetailShell({
   detail,
+  liveInput,
   onSelectMap,
 }: {
   detail: MatchDetail;
+  liveInput: ReturnType<typeof useLiveInput>;
   onSelectMap: (mapNumber: number) => void;
 }) {
   const match = detail.match;
   const asOfTimestamp = Date.parse(detail.asOf);
+  const gameState = liveInput.state.kind === "ready" ? liveInput.state.gameState : null;
   return (
     <div className="match-detail-shell">
       <header className="match-detail-header">
@@ -61,21 +71,21 @@ export function MatchDetailShell({
             </span>
           </div>
 
-          <section className="score-shell" aria-label="比赛状态占位">
+          <section className="score-shell" aria-label="比赛状态">
             <div className="team-score">
-              <small>队伍一</small>
+              <small>天辉</small>
               <strong>{match.teamOneName || "待确认"}</strong>
-              <span>状态待接入</span>
+              <span>{gameState ? `${gameState.radiantKills ?? "—"} 击杀 · ${gameState.radiantNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
             <div className="live-axis">
               <Pulse aria-hidden size={27} weight="duotone" />
-              <strong>实时状态待接入</strong>
-              <small>比分、时钟与经济将在 LiveMatchContext 接入后显示</small>
+              <strong>{gameState ? formatGameTime(gameState.gameTimeSeconds) : "实时状态待接入"}</strong>
+              <small>{gameState ? `${gameState.source === "manual_correction" ? "人工修正" : "Vision"} · 经济差 ${gameState.networthLead > 0 ? "+" : ""}${gameState.networthLead.toLocaleString("zh-CN")}` : "录入时钟、经济与击杀后显示"}</small>
             </div>
             <div className="team-score team-score-away">
-              <small>队伍二</small>
+              <small>夜魇</small>
               <strong>{match.teamTwoName || "待确认"}</strong>
-              <span>状态待接入</span>
+              <span>{gameState ? `${gameState.direKills ?? "—"} 击杀 · ${gameState.direNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
           </section>
 
@@ -109,6 +119,17 @@ export function MatchDetailShell({
               <Freshness observedAt={detail.streamStatus.observedAt} now={asOfTimestamp} />
             ) : null}
           </div>
+
+          {detail.selectedMap ? (
+            <LiveInputWorkspace
+              contextKey={`${match.matchId}:${detail.selectedMap}`}
+              state={liveInput.state}
+              mutation={liveInput.mutation}
+              onSaveDraft={liveInput.saveDraft}
+              onLockDraft={liveInput.lockDraft}
+              onCorrectGameState={liveInput.correctGameState}
+            />
+          ) : null}
         </main>
         <ReadinessPanel readiness={detail.readiness} />
       </div>

@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation completes stage 2 and begins stage 3: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map detail APIs, append-only manual draft and game-state inputs, and a React workspace that switches matches and maps. No strategy or order path is invoked.
+The current implementation completes stage 2 and begins stage 3: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map detail APIs, append-only manual draft and game-state inputs, and a React workspace for match/map selection and manual live input. No strategy or order path is invoked.
 
 ## Runtime authority and safety
 
@@ -108,6 +108,8 @@ Manual draft writes are loopback-only. Saving validates exactly ten globally uni
 
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
 
+The selected-map workspace exposes both manual inputs. Draft positions are fixed at 1–5 per side, duplicate heroes and non-null players are rejected before submission, and locked versions are visually distinct. The game-state editor appends clock, economy, and optional kills and labels the resulting manual/Vision source and confidence. Numeric IDs remain explicit until authoritative team, hero, and player lookup endpoints are added.
+
 ## Frontend setup
 
 Keep the API running, then use a second PowerShell 7 session from the repository root:
@@ -170,12 +172,12 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 ## Current limitations
 
 - There is no Vision worker, strategy worker, or post-match worker.
-- R.O.S.H., strategy, replay, and component-health routes are absent. Draft version/lock and manual game-state correction APIs are present, while their operator UI is still pending.
-- The React UI supports live-match and map switching with odds/stream readiness, but draft and dynamic game-state editing are not wired into the UI yet.
+- R.O.S.H., strategy, replay, and component-health routes are absent.
+- The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
-The next direct migration step is the phase 3 manual input UI, followed by Vision observations and the first `LiveMatchContextBuilder`.
+The next direct migration step is accepted Vision observations and the first `LiveMatchContextBuilder`.
 
 ## Documentation
 

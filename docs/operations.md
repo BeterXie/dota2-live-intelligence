@@ -39,6 +39,8 @@ Manual draft save/lock endpoints accept requests only when the direct client add
 
 Manual game-state correction endpoints have the same loopback restriction. Each correction appends a normalized `manual_correction` row with confidence `1.0` and no screenshot path; causal reads never request external data and never mutate Vision history.
 
+The Vite operator UI calls these loopback APIs from the selected map workspace. Saving and locking drafts or appending game-state corrections never starts a worker or triggers strategy. The current forms use explicit numeric IDs and prevent incomplete or duplicate draft inputs before sending a request.
+
 ## Recovery
 
 - If preflight reports schema incompatibility, stop and inspect its failed check codes. Do not mutate legacy tables speculatively.
