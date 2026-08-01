@@ -748,9 +748,28 @@ p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.draft-context-toolbar,
+.draft-team-heading,
+.hero-picker-heading,
+.hero-picker-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.draft-context-toolbar {
+  min-height: 48px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 .draft-team {
   display: grid;
-  gap: 8px;
+  align-content: start;
+  gap: 12px;
   min-width: 0;
   padding: 14px;
 }
@@ -759,20 +778,74 @@ p {
   border-left: 1px solid var(--border);
 }
 
-.draft-slot,
-.draft-slot-heading {
-  display: grid;
-  grid-template-columns: 42px minmax(90px, 1fr) minmax(110px, 1fr);
-  align-items: center;
-  gap: 8px;
+.draft-team-heading > span,
+.hero-picker-heading > span {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.draft-slot-heading {
+.draft-team-heading small,
+.hero-picker-heading small {
   color: var(--text-dim);
   font-size: 10px;
 }
 
-.draft-slot strong {
+.draft-lineup-slots {
+  display: grid;
+  gap: 8px;
+}
+
+.draft-lineup-slot {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(140px, 0.85fr);
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 14, 21, 0.48);
+}
+
+.draft-lineup-slot.filled {
+  border-color: rgba(69, 206, 213, 0.32);
+}
+
+.draft-hero-button {
+  display: grid;
+  grid-template-columns: 28px 48px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.draft-hero-button > span:last-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.draft-hero-button strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-hero-button small,
+.draft-player-select small {
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.position-number {
   display: grid;
   width: 28px;
   height: 28px;
@@ -781,6 +854,163 @@ p {
   border-radius: 6px;
   color: var(--accent);
   font-family: var(--mono);
+}
+
+.draft-hero-button img,
+.hero-image-fallback,
+.hero-placeholder {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.hero-image-fallback,
+.hero-placeholder {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-dim);
+}
+
+.draft-clear-hero {
+  position: absolute;
+  top: 3px;
+  right: calc(42% + 3px);
+}
+
+.draft-player-select {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.draft-player-select > span {
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.draft-context-blocker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--warning);
+  font-size: 11px;
+}
+
+.hero-picker-overlay {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(2, 7, 12, 0.78);
+}
+
+.hero-picker-dialog {
+  display: grid;
+  width: min(900px, 100%);
+  max-height: min(720px, calc(100dvh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.36);
+}
+
+.hero-picker-heading,
+.hero-picker-controls {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hero-picker-controls > div {
+  display: flex;
+  gap: 4px;
+}
+
+.hero-picker-controls button {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+}
+
+.hero-picker-controls button.active {
+  border-color: var(--border-strong);
+  color: var(--accent);
+  background: rgba(69, 206, 213, 0.08);
+}
+
+.hero-picker-controls label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 220px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+
+.hero-picker-controls input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  background: transparent;
+}
+
+.hero-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.hero-picker-grid > button {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: rgba(8, 14, 21, 0.56);
+  cursor: pointer;
+}
+
+.hero-picker-grid > button:hover:not(:disabled),
+.hero-picker-grid > button:focus-visible {
+  border-color: var(--accent);
+}
+
+.hero-picker-grid > button:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.hero-picker-grid img,
+.hero-picker-grid .hero-image-fallback {
+  width: 100%;
+  height: 54px;
+  object-fit: cover;
+}
+
+.hero-picker-grid > button > span:last-child {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .input-actions {
@@ -1019,6 +1249,24 @@ p {
 
   .input-actions > .fui-Field {
     min-width: 0;
+  }
+
+  .draft-context-toolbar,
+  .hero-picker-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .draft-lineup-slot {
+    grid-template-columns: 1fr;
+  }
+
+  .draft-clear-hero {
+    right: 3px;
+  }
+
+  .hero-picker-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

@@ -176,7 +176,7 @@ def _render_templates(size: tuple[int, int] = (24, 36)) -> dict[str, np.ndarray]
             ((width - text_width) // 2, (height + text_height) // 2),
             cv2.FONT_HERSHEY_SIMPLEX,
             1.0,
-            255,
+            (255.0,),
             2,
             cv2.LINE_AA,
         )

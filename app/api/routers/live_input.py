@@ -6,8 +6,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt
 
-from app.api.dependencies import get_draft_service, require_loopback
-from app.domain.draft import DraftSlot, DraftVersion
+from app.api.dependencies import (
+    get_draft_context_service,
+    get_draft_service,
+    require_loopback,
+)
+from app.domain.draft import DraftPreparation, DraftSlot, DraftVersion
+from app.services.draft_context import DraftContextService
 from app.services.drafts import DraftNotFoundError, DraftService
 
 router = APIRouter(
@@ -68,6 +73,52 @@ class DraftVersionResponse(BaseModel):
     created_at: datetime
 
 
+class DraftCandidatePlayerResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    player_id: int
+    player_name: str | None
+    position: int
+    confidence: float
+    position_source: str
+
+
+class DraftContextTeamResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    match_side: Literal["team_one", "team_two"]
+    canonical_team_id: int
+    team_name: str | None
+    roster_match_id: int | None
+    players: tuple[DraftCandidatePlayerResponse, ...]
+
+
+class DraftHeroResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hero_id: int
+    localized_name: str | None
+    primary_attr: str | None
+    image_url: str | None
+
+
+class DraftContextResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ready", "unavailable"]
+    reason: str
+    source: Literal["provider_identity_crosswalk"]
+    teams: tuple[DraftContextTeamResponse, ...]
+    heroes: tuple[DraftHeroResponse, ...]
+    as_of: datetime
+
+
+HERO_IMAGE_BASE = (
+    "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/"
+    "dota_react/heroes"
+)
+
+
 def _response(version: DraftVersion) -> DraftVersionResponse:
     return DraftVersionResponse(
         match_id=version.raybet_match_id,
@@ -88,6 +139,58 @@ def _response(version: DraftVersion) -> DraftVersionResponse:
         created_by=version.created_by,
         created_at=version.created_at,
     )
+
+
+def _context_response(context: DraftPreparation) -> DraftContextResponse:
+    return DraftContextResponse(
+        status=context.status,
+        reason=context.reason,
+        source=context.source,
+        teams=tuple(
+            DraftContextTeamResponse(
+                match_side=team.match_side,
+                canonical_team_id=team.canonical_team_id,
+                team_name=team.team_name,
+                roster_match_id=team.roster_match_id,
+                players=tuple(
+                    DraftCandidatePlayerResponse(
+                        player_id=player.player_id,
+                        player_name=player.player_name,
+                        position=player.position,
+                        confidence=player.confidence,
+                        position_source=player.position_source,
+                    )
+                    for player in team.players
+                ),
+            )
+            for team in context.teams
+        ),
+        heroes=tuple(
+            DraftHeroResponse(
+                hero_id=hero.hero_id,
+                localized_name=hero.localized_name,
+                primary_attr=hero.primary_attr,
+                image_url=(
+                    f"{HERO_IMAGE_BASE}/{hero.hero_key}.png"
+                    if hero.hero_key
+                    else None
+                ),
+            )
+            for hero in context.heroes
+        ),
+        as_of=context.as_of,
+    )
+
+
+@router.get("/context", response_model=DraftContextResponse)
+def get_draft_context(
+    service: Annotated[DraftContextService, Depends(get_draft_context_service)],
+    match_id: MatchId,
+    map_number: MapNumber,
+    as_of: Annotated[AwareDatetime | None, Query()] = None,
+) -> DraftContextResponse:
+    del map_number
+    return _context_response(service.prepare(match_id, as_of=as_of))
 
 
 @router.get("", response_model=DraftVersionResponse | None)

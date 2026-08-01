@@ -45,7 +45,7 @@ class RayBetMatchPage:
 
 @dataclass(frozen=True, slots=True)
 class RayBetOddsResponse:
-    result: Mapping[str, object]
+    result: Mapping[str, object] | None
     received_at: datetime
 
 
@@ -190,6 +190,8 @@ class RayBetClient:
             raise ValueError("match_id must be numeric")
         payload, received_at = self._request("/odds", {"match_id": match_id})
         result = payload.get("result")
+        if result is None:
+            return RayBetOddsResponse(None, received_at)
         if not isinstance(result, Mapping):
             raise RayBetClientError("raybet_invalid_odds_response", retryable=False)
         observed_id = str(result.get("id") or "")

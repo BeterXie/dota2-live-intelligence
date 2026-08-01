@@ -19,11 +19,13 @@ from app.infrastructure.database.repositories import (
     DraftRepository,
     GameStateRepository,
     HealthRepository,
+    HeroRepository,
     MatchRepository,
     OddsRepository,
     PostmatchRepository,
     PrematchOddsRepository,
     RoshAnalysisRepository,
+    RosterRepository,
     StrategyRecommendationRepository,
     StreamRepository,
     TeamIdentityRepository,
@@ -31,6 +33,7 @@ from app.infrastructure.database.repositories import (
 )
 from app.infrastructure.database.schema_preflight import assert_runtime_schema
 from app.infrastructure.stratz import StratzRoshClient
+from app.services.draft_context import DraftContextService
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
 from app.services.health import HealthService
@@ -53,6 +56,7 @@ def create_app(
     replay_service: ReplayService | None = None,
     health_service: HealthService | None = None,
     team_identity_service: TeamIdentityService | None = None,
+    draft_context_service: DraftContextService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -78,6 +82,15 @@ def create_app(
                 PrematchOddsRepository(factory),
             )
             app.state.draft_service = draft_service or DraftService(draft_repository)
+            app.state.draft_context_service = (
+                draft_context_service
+                or DraftContextService(
+                    match_repository,
+                    team_identity_repository,
+                    RosterRepository(factory),
+                    HeroRepository(factory),
+                )
+            )
             app.state.game_state_service = game_state_service or GameStateService(
                 game_state_repository
             )
@@ -127,6 +140,8 @@ def create_app(
         app.state.match_service = match_service
     if draft_service is not None:
         app.state.draft_service = draft_service
+    if draft_context_service is not None:
+        app.state.draft_context_service = draft_context_service
     if game_state_service is not None:
         app.state.game_state_service = game_state_service
     if rosh_service is not None:

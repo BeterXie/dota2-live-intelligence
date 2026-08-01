@@ -16,6 +16,7 @@ The current implementation completes stages 2–4 and the code deliverables for 
 - Revision `0008` adds the mutable, minimal worker-health projection.
 - Revision `0009` adds append-only causal match-state snapshots and explicit canonical/RayBet/OpenDota/STRATZ team identity mappings.
 - Revision `0010` adds isolated append-only pre-match odds. These rows never enter live strategy reads.
+- Revision `0011` appends corrected legacy match-state observations with explicit RayBet team IDs and backfills only unambiguous strict/exact-name mappings into the provider crosswalk. It never updates legacy rows or equates provider namespaces.
 - The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
 
 See [database details](docs/database.md) before pointing the project at a reused database.
@@ -75,6 +76,7 @@ GET /api/matches?status=prematch&limit=50&offset=0&as_of=<UTC timestamp>
 GET /api/matches/{match_id}?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}/draft?as_of=<UTC timestamp>
+GET /api/matches/{match_id}/maps/{map_number}/draft/context?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/draft
 POST /api/matches/{match_id}/maps/{map_number}/draft/lock
 GET /api/matches/{match_id}/maps/{map_number}/game-state?as_of=<UTC timestamp>
@@ -125,6 +127,8 @@ Manual provider-team mapping writes are loopback-only and explicitly record `can
 
 Manual draft writes are loopback-only. Draft/API fields use `canonical_team_id`; the reused `live_draft_mappings.team_id` column remains a compatibility storage column for that canonical value. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct canonical team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
 
+The draft-context read resolves RayBet team IDs only through the causal provider crosswalk, then reads the latest complete historical roster available at `as_of`. Existing positional-role and safe player-name facts are compatibility inputs when present; otherwise the UI labels its deterministic roster-order fallback. The operator chooses heroes from the persisted hero catalog, can correct player selection and swap sides, and never types or interchanges provider team IDs.
+
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
 
 R.O.S.H. runs are loopback-only and require the latest manual draft to be locked. The STRATZ client performs the three verified lineup requests with bounded 429/5xx retry, uses player adjustment only with 10/10 player-stat coverage, and persists only normalized scores, timing, factors, and SHA-256 evidence references. Missing `STRATZ_API_TOKEN` blocks new runs without blocking causal reads of existing analyses. No token, authorization header, GraphQL payload, probability, stake, or order is persisted or returned.
@@ -173,7 +177,7 @@ Supported explicit layouts are `standard_dota_hud_1080p`, `epl_masters_live_1080
 
 The verified legacy HUD exposes a net-worth advantage bucket rather than exact team totals. These observations persist as `display_only` with clock and optional kills; the system never invents team totals. Pause remains `None` because a repeated clock cannot distinguish a paused game from a frozen stream. Only a future recognizer that supplies exact totals at confidence `0.9` or greater can create an accepted Vision state for strategy context.
 
-The selected-map workspace exposes both manual inputs. Draft positions are fixed at 1–5 per side, duplicate heroes and non-null players are rejected before submission, and locked versions are visually distinct. The game-state editor appends clock, economy, and optional kills and labels the resulting manual/Vision source and confidence. Numeric IDs remain explicit until authoritative team, hero, and player lookup endpoints are added.
+The selected-map workspace exposes both manual inputs. Draft positions are fixed at 1–5 per side, teams are supplied by explicit identity mappings, heroes are selected from the catalog, and the latest causal roster pre-fills player/position choices. Duplicate heroes and non-null players are rejected before submission, and locked versions are visually distinct. The game-state editor appends clock, economy, and optional kills and labels the resulting manual/Vision source and confidence.
 
 ## Frontend setup
 
@@ -238,7 +242,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 - The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent.
 - STRATZ R.O.S.H. transport, scoring, persistence, causal read/run routes, and the R.O.S.H./Strategy/replay workspace are implemented. Read-only component health is shown without process controls.
-- The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
+- The React UI supports live-match/map switching, odds/stream readiness, lookup-backed hero selection, causal roster/player defaults, draft version/locking, and dynamic game-state correction. Matches without an explicit provider crosswalk remain blocked rather than falling back to hand-entered or guessed team IDs.
 - The causal context, deterministic strategy, bounded OpenDota post-match ingestion, dual-source result persistence, recommendation evaluation, replay API, and replay panel are implemented. An absent exact OpenDota identity remains pending.
 - Six sanitized fixed real-match regression cases cover match/map/draft/odds/Vision/strategy boundaries; one runs through dual-source post-match validation. They are regression evidence, not a claim of live cutover.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.

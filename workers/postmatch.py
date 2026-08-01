@@ -187,6 +187,8 @@ class PostmatchWorker:
         if teams is None:
             return "pending", 0
         response = self._client.match_odds(match_id)
+        if response.result is None:
+            return "pending", 0
         final = parse_raybet_map_final(
             response.result,
             map_number,

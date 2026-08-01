@@ -30,6 +30,7 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - First-migration review P0: append-only match-state history for causal map/team/status replay; explicit canonical/RayBet/OpenDota/STRATZ team crosswalks; and six sanitized fixed real-match regression cases, including one collection-to-postmatch validation chain.
 - First-migration review P0 worker safety reconfirmed through the existing PostgreSQL session advisory lease and same-component concurrency integration test; no duplicate lock implementation was added.
 - Directly related P1: pre-match type-3 discovery and complete odds persistence in a separate append-only store, correlated to the live type-1/2 phase by stable RayBet match ID. Strategy documentation now explicitly defines `live-strategy/1.0.0` as observation-only.
+- Operator draft migration: the original hero picker, automatic recent-roster defaults, position-aware player correction, and side swap interaction now use the new causal provider crosswalk and persisted PostgreSQL facts. Revision `0011_draft_context_backfill` converts only unambiguous legacy evidence into append-only V2 observations.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 

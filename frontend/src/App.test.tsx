@@ -56,6 +56,49 @@ const page = {
   as_of: "2099-01-02T12:00:09Z",
 };
 
+function draftContext() {
+  return {
+    status: "ready",
+    reason: "draft_context.ready",
+    source: "provider_identity_crosswalk",
+    teams: [
+      {
+        match_side: "team_one",
+        canonical_team_id: 101,
+        team_name: "Aurora",
+        roster_match_id: 9001,
+        players: [1, 2, 3, 4, 5].map((position) => ({
+          player_id: 100 + position,
+          player_name: `Aurora P${position}`,
+          position,
+          confidence: 0.9,
+          position_source: "historical_pattern",
+        })),
+      },
+      {
+        match_side: "team_two",
+        canonical_team_id: 202,
+        team_name: "Tundra",
+        roster_match_id: 9002,
+        players: [1, 2, 3, 4, 5].map((position) => ({
+          player_id: 200 + position,
+          player_name: `Tundra P${position}`,
+          position,
+          confidence: 0.88,
+          position_source: "historical_pattern",
+        })),
+      },
+    ],
+    heroes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((heroId) => ({
+      hero_id: heroId,
+      localized_name: `英雄 ${heroId}`,
+      primary_attr: "str",
+      image_url: null,
+    })),
+    as_of: page.as_of,
+  };
+}
+
 function detailFor(index: number, selectedMap: number) {
   const match = page.items[index];
   return {
@@ -122,6 +165,7 @@ test("renders ready data and switches the selected match shell", async () => {
     if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
     if (url.includes("/rosh?")) return Promise.resolve(response(null));
     if (url.includes("/strategy/latest")) return Promise.resolve(response(null));
+    if (url.includes("/draft/context?")) return Promise.resolve(response(draftContext()));
     if (url.includes("/draft?") || url.includes("/game-state?")) {
       return Promise.resolve(response(null));
     }
@@ -195,6 +239,7 @@ test("shows the explainable strategy conclusion and evaluates without orders", a
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
+    if (url.includes("/draft/context?")) return Promise.resolve(response(draftContext()));
     if (url.includes("/draft?") || url.includes("/game-state?")) {
       return Promise.resolve(response(null));
     }
@@ -261,14 +306,14 @@ test("validates and persists manual draft and game-state input", async () => {
       side: "radiant",
       position,
       hero_id: position,
-      player_id: null,
+      player_id: 100 + position,
     })),
     ...[1, 2, 3, 4, 5].map((position) => ({
       canonical_team_id: 202,
       side: "dire",
       position,
       hero_id: position + 5,
-      player_id: null,
+      player_id: 200 + position,
     })),
   ];
   const draft = (version: number, isLocked: boolean) => ({
@@ -309,6 +354,9 @@ test("validates and persists manual draft and game-state input", async () => {
     if (init?.method === "POST" && url.endsWith("/draft")) {
       return Promise.resolve(response(draft(1, false)));
     }
+    if (url.includes("/draft/context?")) {
+      return Promise.resolve(response(draftContext()));
+    }
     if (url.includes("/draft?") || url.includes("/game-state?")) {
       return Promise.resolve(response(null));
     }
@@ -318,31 +366,26 @@ test("validates and persists manual draft and game-state input", async () => {
   renderApp();
 
   expect(await screen.findByRole("heading", { name: "人工阵容" })).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("textbox", { name: "天辉 Canonical 队伍 ID" }), {
-    target: { value: "101" },
-  });
-  fireEvent.change(screen.getByRole("textbox", { name: "夜魇 Canonical 队伍 ID" }), {
-    target: { value: "202" },
-  });
-  const heroInputs = [
-    ...[1, 2, 3, 4, 5].map((position) => screen.getByRole("textbox", {
-      name: `天辉 ${position} 号位英雄 ID`,
-    })),
-    ...[1, 2, 3, 4, 5].map((position) => screen.getByRole("textbox", {
-      name: `夜魇 ${position} 号位英雄 ID`,
-    })),
-  ];
-  heroInputs.forEach((input, index) => fireEvent.change(input, {
-    target: { value: String(index === 9 ? 1 : index + 1) },
-  }));
+  expect(screen.getByText(/Canonical 101/)).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "天辉 1 号位选手" })).toHaveValue("101");
+
+  fireEvent.click(screen.getByRole("button", { name: "选择 天辉 1 号位英雄" }));
+  fireEvent.click(screen.getByRole("button", { name: "英雄 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择 天辉 2 号位英雄" }));
+  expect(screen.getByRole("button", { name: "英雄 1" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "英雄 2" }));
+  for (let position = 3; position <= 5; position += 1) {
+    fireEvent.click(screen.getByRole("button", { name: `选择 天辉 ${position} 号位英雄` }));
+    fireEvent.click(screen.getByRole("button", { name: `英雄 ${position}` }));
+  }
+  for (let position = 1; position <= 5; position += 1) {
+    fireEvent.click(screen.getByRole("button", { name: `选择 夜魇 ${position} 号位英雄` }));
+    fireEvent.click(screen.getByRole("button", { name: `英雄 ${position + 5}` }));
+  }
   fireEvent.change(screen.getAllByRole("textbox", { name: "操作人" })[0], {
     target: { value: "operator" },
   });
 
-  expect(screen.getByText("英雄不能重复")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "保存新版本" })).toBeDisabled();
-
-  fireEvent.change(heroInputs[9], { target: { value: "10" } });
   const saveButton = screen.getByRole("button", { name: "保存新版本" });
   await waitFor(() => expect(saveButton).toBeEnabled());
   fireEvent.click(saveButton);
@@ -378,4 +421,4 @@ test("validates and persists manual draft and game-state input", async () => {
     "/api/matches/rb-1001/maps/1/game-state/corrections",
     expect.objectContaining({ method: "POST" }),
   );
-});
+}, 15_000);

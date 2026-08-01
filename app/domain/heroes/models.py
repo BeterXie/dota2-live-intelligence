@@ -10,3 +10,4 @@ class Hero:
     primary_attr: str | None
     attack_type: str | None
     roles: str | None
+    hero_key: str | None = None

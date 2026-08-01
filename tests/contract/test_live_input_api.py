@@ -7,7 +7,14 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.api.dependencies import require_loopback
-from app.domain.draft import DraftSlot, DraftVersion
+from app.domain.draft import (
+    DraftCandidatePlayer,
+    DraftContextTeam,
+    DraftPreparation,
+    DraftSlot,
+    DraftVersion,
+)
+from app.domain.heroes import Hero
 from app.domain.live_state import GameStateSnapshot
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
@@ -69,6 +76,44 @@ class GameStateRepository:
         return eligible[-1] if eligible else None
 
 
+class DraftContextService:
+    def prepare(
+        self, match_id: str, *, as_of: datetime | None
+    ) -> DraftPreparation:
+        effective_as_of = as_of or datetime.now(UTC)
+        return DraftPreparation(
+            status="ready",
+            reason="draft_context.ready",
+            source="provider_identity_crosswalk",
+            teams=(
+                DraftContextTeam(
+                    match_side="team_one",
+                    canonical_team_id=1,
+                    team_name="Radiant",
+                    roster_match_id=100,
+                    players=(
+                        DraftCandidatePlayer(
+                            player_id=101,
+                            player_name="Radiant Carry",
+                            position=1,
+                            confidence=0.9,
+                            position_source="historical_pattern",
+                        ),
+                    ),
+                ),
+                DraftContextTeam(
+                    match_side="team_two",
+                    canonical_team_id=2,
+                    team_name="Dire",
+                    roster_match_id=None,
+                    players=(),
+                ),
+            ),
+            heroes=(Hero(1, "Anti-Mage", "agi", "Melee", "Carry", "antimage"),),
+            as_of=effective_as_of,
+        )
+
+
 def payload() -> dict[str, object]:
     return {
         "actor": "operator",
@@ -109,6 +154,32 @@ def test_loopback_can_save_and_lock_without_mutating_prior_version() -> None:
     assert locked.status_code == 200 and locked.json()["version"] == 2
     assert locked.json()["is_locked"]
     assert not repository.versions[0].is_locked
+
+
+def test_draft_context_exposes_mapped_teams_roster_and_hero_catalog() -> None:
+    app = create_app(  # type: ignore[arg-type]
+        StubMatchService(),
+        draft_context_service=DraftContextService(),
+    )
+
+    response = TestClient(app).get(
+        "/api/matches/match-1/maps/1/draft/context",
+        params={"as_of": "2026-08-01T12:00:00Z"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "provider_identity_crosswalk"
+    assert response.json()["teams"][0]["canonical_team_id"] == 1
+    assert response.json()["teams"][0]["players"][0] == {
+        "player_id": 101,
+        "player_name": "Radiant Carry",
+        "position": 1,
+        "confidence": 0.9,
+        "position_source": "historical_pattern",
+    }
+    assert response.json()["heroes"][0]["image_url"].endswith(
+        "/antimage.png"
+    )
 
 
 def test_remote_write_is_rejected_and_duplicate_hero_is_stable_422() -> None:

@@ -13,7 +13,7 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0010_prematch_odds_v2
+0011_draft_context_backfill
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
@@ -36,6 +36,8 @@ Revision 0009 creates append-only `match_state_snapshots_v2` and `team_identity_
 
 Revision 0010 creates append-only `prematch_odds_snapshots_v2`. It stores normalized complete pre-match groups and digest-only evidence. Live `odds_snapshots` remains the only odds source for `LiveMatchContext` and strategy.
 
+Revision 0011 creates no table and mutates no legacy row. It appends match-state correction snapshots carrying RayBet team IDs already present in the safe legacy projection, then records only unambiguous strict/exact-name evidence as explicit RayBet-to-canonical crosswalk rows. Mapping observation time is migration time, so historical `as_of` reads before the backfill cannot see a mapping created later.
+
 ## Required adopted schema
 
 The preflight requires compatible columns in these existing tables:
@@ -43,10 +45,10 @@ The preflight requires compatible columns in these existing tables:
 | Table | Required columns |
 |---|---|
 | `matches` | match/team identity, start time, winner, duration, score, and fetch time used by strict post-match reads |
-| `match_players` | `match_id`, `hero_id`, `is_radiant` for exact ten-hero identity |
+| `match_players` | `match_id`, `account_id`, `player_slot`, `hero_id`, `is_radiant`, `team_id` for exact ten-hero identity and latest complete roster lookup |
 | `teams` | `team_id`, `name`, `tag`, `logo_url` |
 | `leagues` | `leagueid`, `name` for exact post-match tournament identity |
-| `heroes` | `hero_id`, `localized_name`, `primary_attr`, `attack_type`, `roles` |
+| `heroes` | `hero_id`, `localized_name`, `primary_attr`, `attack_type`, `roles`, `hero_key` |
 | `raybet_matches` | `raybet_match_id`, `tournament`, `team_one`, `team_two`, `scheduled_at`, `best_of`, `status`, `live_url`, `raw_json`, `updated_at` |
 | `odds_snapshots` | `id`, `raybet_match_id`, `odds_id`, `odds_group_id`, `received_at`, `price`, `status`, `market_type`, `period`, `side`, `line`, `outcome_key`, `supported`, `last_update`, `raw_json` |
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
@@ -79,7 +81,7 @@ The check also requires:
 - append-only triggers on match-state snapshots, provider-team mappings, and pre-match odds;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0008_worker_health_v2` for runtime readiness.
+- `dli_alembic_version` at `0011_draft_context_backfill` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -91,6 +93,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `PrematchOddsRepository` writes and reads only `prematch_odds_snapshots_v2`; no strategy repository reads this table.
 - `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
 - `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
+- `RosterRepository` reads the latest complete five-player core roster available at explicit `as_of`. It uses compatible legacy role/name facts only when those optional tables exist and otherwise reports a labeled roster-order fallback; it never writes to legacy tables.
 - `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
 - `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
 - `DraftRepository.latest_locked`, `GameStateRepository.latest_manual`, and `VisionObservationRepository.latest_accepted` provide the causal authority reads used by `LiveMatchContextBuilder`.
@@ -99,7 +102,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `PostmatchRepository` matches only exact stored OpenDota facts, appends normalized reconciliation results, evaluates recommendations once, and serves narrow replay records.
 - `HealthRepository` updates the latest heartbeat projection and exposes read-only component records; it contains no process-control operation.
 - `WorkerLease` holds one PostgreSQL session advisory lock per component for the process lifetime; it prevents duplicate DLI worker instances without claiming a business row or introducing a supervisor.
-- Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
+- `GET /api/matches/{match_id}/maps/{map_number}/draft/context` returns the causal provider-mapped teams, roster/player candidates, and persisted hero catalog needed by the operator editor. It does not call an upstream service.
 - `MatchRepository.upsert_observation` serializes state changes under a transaction advisory lock, rejects same-time content conflicts, ignores older observations, appends a causal snapshot, and then refreshes the legacy projection.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
 - API writes are limited to loopback-only manual draft and game-state endpoints; collector writes stay in standalone worker processes.

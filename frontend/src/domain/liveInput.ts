@@ -19,6 +19,38 @@ export interface DraftVersion {
   createdAt: string;
 }
 
+export interface DraftCandidatePlayer {
+  playerId: number;
+  playerName: string | null;
+  position: number;
+  confidence: number;
+  positionSource: string;
+}
+
+export interface DraftContextTeam {
+  matchSide: "team_one" | "team_two";
+  canonicalTeamId: number;
+  teamName: string | null;
+  rosterMatchId: number | null;
+  players: DraftCandidatePlayer[];
+}
+
+export interface DraftHero {
+  heroId: number;
+  localizedName: string | null;
+  primaryAttr: "str" | "agi" | "int" | "all" | null;
+  imageUrl: string | null;
+}
+
+export interface DraftPreparation {
+  status: "ready" | "unavailable";
+  reason: string;
+  source: "provider_identity_crosswalk";
+  teams: DraftContextTeam[];
+  heroes: DraftHero[];
+  asOf: string;
+}
+
 export interface GameStateSnapshot {
   snapshotId: number | null;
   matchId: string;
@@ -52,7 +84,12 @@ export interface GameStateCorrection {
 export type LiveInputState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "ready"; draft: DraftVersion | null; gameState: GameStateSnapshot | null }
+  | {
+    kind: "ready";
+    draft: DraftVersion | null;
+    context: DraftPreparation;
+    gameState: GameStateSnapshot | null;
+  }
   | { kind: "error"; message: string };
 
 export type LiveInputMutation =

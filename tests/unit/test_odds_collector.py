@@ -51,13 +51,15 @@ class Matches:
         assert phase == "live"
         assert as_of.utcoffset() is not None
         assert limit == 100
-        return "1001", "1002"
+        return "1001", "1002", "1003"
 
 
 class Client:
     def match_odds(self, match_id: str) -> RayBetOddsResponse:
         if match_id == "1001":
             raise RayBetClientError("raybet_transport_error", retryable=True)
+        if match_id == "1002":
+            return RayBetOddsResponse(None, NOW)
         return RayBetOddsResponse(_result(match_id), NOW)
 
 
@@ -79,11 +81,12 @@ def test_odds_collection_isolates_matches_and_logs_no_payload(
             Client(), Matches(), writer, phase="live"
         ).collect_once()
 
-    assert summary.active_matches == 2
+    assert summary.active_matches == 3
     assert summary.complete_groups == 1
     assert summary.snapshots == 2
+    assert summary.incomplete_matches == 1
     assert summary.errors == 1
-    assert writer.groups[0].raybet_match_id == "1002"
+    assert writer.groups[0].raybet_match_id == "1003"
     assert "do-not-log-token" not in caplog.text
     assert "raybet_transport_error" in caplog.text
 

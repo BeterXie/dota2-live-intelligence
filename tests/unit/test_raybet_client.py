@@ -77,6 +77,18 @@ def test_http_failure_exposes_only_safe_status_metadata() -> None:
     assert "payload" not in str(raised.value)
 
 
+def test_null_odds_result_is_explicitly_unavailable() -> None:
+    client = RayBetClient(
+        session=cast(_Session, Session(Response(200, {"code": 200, "result": None}))),
+        clock=lambda: NOW,
+    )
+
+    response = client.match_odds("1001")
+
+    assert response.result is None
+    assert response.received_at == NOW
+
+
 def test_base_url_rejects_credentials_and_query_material() -> None:
     with pytest.raises(ValueError, match="credential-free HTTPS origin"):
         RayBetClient(base_url="https://user:token@example.com/v2?sig=secret")
