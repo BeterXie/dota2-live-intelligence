@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0005_vision_economy_evidence"
+DLI_REVISION = "0006_strategy_recommendations_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -160,6 +160,28 @@ RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "analyzed_at": DateTime,
         "created_at": DateTime,
     },
+    "strategy_recommendations_v2": {
+        "recommendation_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "strategy_version": Text,
+        "action": Text,
+        "recommended_side": Text,
+        "market_type": Text,
+        "minimum_price": Float,
+        "observed_price": Float,
+        "model_probability": Float,
+        "market_probability": Float,
+        "edge": Float,
+        "confidence": Float,
+        "risk_level": Text,
+        "reasons_json": JSON,
+        "warnings_json": JSON,
+        "context_ref_json": JSON,
+        "context_hash": String,
+        "decided_at": DateTime,
+        "created_at": DateTime,
+    },
 }
 
 APPEND_ONLY_TRIGGERS = {
@@ -170,11 +192,10 @@ RUNTIME_APPEND_ONLY_TRIGGERS = {
     "stream_observations_v2": "stream_observations_v2_append_only",
     "vision_observations_v2": "vision_observations_v2_append_only",
     "rosh_analyses_v2": "rosh_analyses_v2_append_only",
+    "strategy_recommendations_v2": "strategy_recommendations_v2_append_only",
 }
 REQUIRED_UNIQUE_CONSTRAINTS = {
-    "odds_snapshots": frozenset(
-        {"raybet_match_id", "odds_id", "received_at"}
-    ),
+    "odds_snapshots": frozenset({"raybet_match_id", "odds_id", "received_at"}),
 }
 
 
@@ -270,21 +291,23 @@ def inventory_schema(bind: Engine | Connection) -> SchemaInventory:
             )
             for index in inspector.get_indexes(table_name, schema="public")
         )
-        tables.append(
-            TableInventory(name=table_name, columns=columns, indexes=indexes)
-        )
+        tables.append(TableInventory(name=table_name, columns=columns, indexes=indexes))
 
     with _connection(bind) as connection:
-        metadata = connection.execute(
-            text(
-                """
+        metadata = (
+            connection.execute(
+                text(
+                    """
                 SELECT
                     current_database() AS database,
                     current_setting('server_version') AS server_version,
                     current_setting('transaction_read_only') = 'on' AS read_only
                 """
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
     return SchemaInventory(
         database=str(metadata["database"]),
         dialect=inspector.dialect.name,
@@ -394,18 +417,14 @@ def run_preflight(
                     continue
                 reflected = {
                     str(column["name"]): column["type"]
-                    for column in inspector.get_columns(
-                        table_name, schema="public"
-                    )
+                    for column in inspector.get_columns(table_name, schema="public")
                 }
                 missing = sorted(set(required_columns) - set(reflected))
                 incompatible = sorted(
                     column_name
                     for column_name, expected_type in required_columns.items()
                     if column_name in reflected
-                    and not _compatible_type(
-                        reflected[column_name], expected_type
-                    )
+                    and not _compatible_type(reflected[column_name], expected_type)
                 )
                 checks.append(
                     _check(
@@ -416,9 +435,7 @@ def run_preflight(
                     )
                 )
 
-        for table_name, required_unique_columns in (
-            REQUIRED_UNIQUE_CONSTRAINTS.items()
-        ):
+        for table_name, required_unique_columns in REQUIRED_UNIQUE_CONSTRAINTS.items():
             unique_column_sets: set[frozenset[str]] = set()
             if table_name in table_names:
                 reflected_constraints = inspector.get_unique_constraints(
@@ -486,9 +503,7 @@ def run_preflight(
                 )
             )
         if require_dli_revision:
-            for table_name, trigger_name in (
-                RUNTIME_APPEND_ONLY_TRIGGERS.items()
-            ):
+            for table_name, trigger_name in RUNTIME_APPEND_ONLY_TRIGGERS.items():
                 checks.append(
                     _check(
                         f"schema.append_only.{table_name}",
@@ -581,16 +596,15 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
                   'live_game_snapshots',
                   'stream_observations_v2',
                   'vision_observations_v2',
-                  'rosh_analyses_v2'
+                  'rosh_analyses_v2',
+                  'strategy_recommendations_v2'
               )
             """
         )
     ).mappings()
     result: dict[str, set[str]] = {}
     for row in rows:
-        result.setdefault(str(row["table_name"]), set()).add(
-            str(row["trigger_name"])
-        )
+        result.setdefault(str(row["table_name"]), set()).add(str(row["trigger_name"]))
     return result
 
 

@@ -13,7 +13,7 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0005_vision_economy_evidence
+0006_strategy_recommendations_v2
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
@@ -25,6 +25,8 @@ Revision 0003 creates append-only `vision_observations_v2`. It stores normalized
 Revision 0004 creates append-only `rosh_analyses_v2` with locked-draft identity, signed relative advantage, scoring mode, player coverage, source week/time, digest-only evidence references, and causal/idempotent keys. It deliberately does not contain stake multipliers, candidate hashes, parity profiles, or shadow-order fields.
 
 Revision 0005 corrects the Vision economy contract to represent either exact team totals or a normalized advantage bucket. Bucket-only observations are always `display_only`; accepted observations require exact totals. The system never derives or fills team totals from an advantage bucket.
+
+Revision 0006 creates append-only `strategy_recommendations_v2`. Each row records the strategy version, action, optional side and market values, confidence/risk, reasons, warnings, causal context references/hash, and decision time. Its idempotency key is match/map/version/context hash; the append-only trigger rejects updates and deletes. It contains recommendations only and has no order, stake, fill, or settlement fields.
 
 ## Required adopted schema
 
@@ -42,6 +44,7 @@ The preflight requires compatible columns in these existing tables:
 | `stream_observations_v2` | `observation_id`, `raybet_match_id`, `available`, `source`, `error_code`, `observed_at`, `created_at` |
 | `vision_observations_v2` | `observation_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, exact or bucketed economy fields, `radiant_kills`, `dire_kills`, `is_paused`, `confidence`, `acceptance`, `frame_sha256`, `captured_at`, `created_at` |
 | `rosh_analyses_v2` | `analysis_id`, match/map/draft identity, formula/source timing, relative score, optional side scores, confidence/mode/coverage, factors/references, evidence/input hashes, `analyzed_at`, `created_at` |
+| `strategy_recommendations_v2` | `recommendation_id`, match/map/version, action/side/market values, confidence/risk, reasons/warnings, causal context references/hash, `decided_at`, `created_at` |
 
 The check also requires:
 
@@ -55,9 +58,10 @@ The check also requires:
 - `stream_observations_v2_append_only` on `stream_observations_v2`;
 - `vision_observations_v2_append_only` on `vision_observations_v2`;
 - `rosh_analyses_v2_append_only` on `rosh_analyses_v2`;
+- `strategy_recommendations_v2_append_only` on `strategy_recommendations_v2`;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0005_vision_economy_evidence` for runtime readiness.
+- `dli_alembic_version` at `0006_strategy_recommendations_v2` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -71,6 +75,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
 - `DraftRepository.latest_locked`, `GameStateRepository.latest_manual`, and `VisionObservationRepository.latest_accepted` provide the causal authority reads used by `LiveMatchContextBuilder`.
 - `RoshAnalysisRepository` idempotently records analyses and reads only a matching locked draft version whose source and analysis times do not exceed `as_of`.
+- `StrategyRecommendationRepository` idempotently appends one recommendation per match/map/version/context hash and provides bounded causal latest/history reads.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.

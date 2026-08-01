@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation completes stage 2, establishes most stage 3 persistence/context boundaries, and begins stage 4: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map APIs, append-only manual/Vision inputs, STRATZ-backed R.O.S.H. analysis, and a React workspace for match/map selection and manual live input. No strategy or order path is invoked.
+The current implementation completes stages 2–4: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map APIs, append-only manual/Vision inputs, STRATZ-backed R.O.S.H. analysis, deterministic strategy recommendations, and a React workspace for live input, R.O.S.H., and strategy review. Recommendations never invoke an order path.
 
 ## Runtime authority and safety
 
@@ -11,6 +11,7 @@ The current implementation completes stage 2, establishes most stage 3 persisten
 - New migrations use `dli_alembic_version`. The legacy `alembic_version` table is required and is never updated, deleted, or replaced by this project.
 - Revision `0001_adopt_existing_postgres` validates the adopted schema and records only the independent DLI revision. It does not copy legacy migration history or rewrite legacy business tables.
 - Revisions `0002` and `0003` add DLI-owned append-only stream-status and Vision-observation tables; neither stores a signed stream URL or raw frame.
+- Revisions `0004`–`0006` add append-only R.O.S.H. analyses, correct the exact-versus-bucket Vision economy contract, and add replayable strategy recommendations.
 - The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
 
 See [database details](docs/database.md) before pointing the project at a reused database.
@@ -75,6 +76,9 @@ GET /api/matches/{match_id}/maps/{map_number}/game-state?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/game-state/corrections
 GET /api/matches/{match_id}/maps/{map_number}/rosh?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/rosh/run
+GET /api/matches/{match_id}/maps/{map_number}/strategy/latest?as_of=<UTC timestamp>
+GET /api/matches/{match_id}/maps/{map_number}/strategy/history?as_of=<UTC timestamp>&limit=50
+POST /api/matches/{match_id}/maps/{map_number}/strategy/evaluate?as_of=<UTC timestamp>
 ```
 
 These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
@@ -112,6 +116,18 @@ Manual draft writes are loopback-only. Saving validates exactly ten globally uni
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
 
 R.O.S.H. runs are loopback-only and require the latest manual draft to be locked. The STRATZ client performs the three verified lineup requests with bounded 429/5xx retry, uses player adjustment only with 10/10 player-stat coverage, and persists only normalized scores, timing, factors, and SHA-256 evidence references. Missing `STRATZ_API_TOKEN` blocks new runs without blocking causal reads of existing analyses. No token, authorization header, GraphQL payload, probability, stake, or order is persisted or returned.
+
+Strategy evaluation is deterministic at `live-strategy/1.0.0` and consumes only a persisted causal `LiveMatchContext`. Input blockers produce `no_action`, conflicting directions produce `avoid`, and an aligned direction without a calibrated model remains `observe`. R.O.S.H. scores are never converted into probabilities, edges, stakes, or orders. Manual evaluation is loopback-only; normal evaluation runs in the standalone Strategy worker.
+
+Run the Strategy worker once or continuously:
+
+```powershell
+& $python -m workers.strategy --once
+if ($LASTEXITCODE -ne 0) { throw "Strategy worker failed with exit code $LASTEXITCODE" }
+
+& $python -m workers.strategy --interval 5
+if ($LASTEXITCODE -ne 0) { throw "Strategy worker exited with code $LASTEXITCODE" }
+```
 
 ## Vision worker
 
@@ -196,13 +212,13 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent. There is no strategy worker or post-match worker.
-- STRATZ R.O.S.H. transport, scoring, persistence, and causal read/run routes exist, but R.O.S.H. UI remains absent. Strategy, replay, and component-health routes are absent.
+- The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent. There is no post-match worker yet.
+- STRATZ R.O.S.H. transport, scoring, persistence, causal read/run routes, and the R.O.S.H./Strategy workspace are implemented. Replay and component-health routes remain absent.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
-- The first causal `LiveMatchContextBuilder` is implemented. R.O.S.H. context, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
+- The causal `LiveMatchContextBuilder`, four deterministic strategy rules, recommendation persistence, and Strategy worker are implemented. Post-match ingestion and evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
-The next direct migration step is Vision capture/HUD recognition worker wiring, followed by phase 4 R.O.S.H. analysis.
+The next direct migration step is phase 5 post-match ingestion, recommendation evaluation, and replay.
 
 ## Documentation
 

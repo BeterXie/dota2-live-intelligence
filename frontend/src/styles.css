@@ -373,11 +373,177 @@ p {
 }
 
 .live-workspace,
+.rosh-panel,
+.strategy-panel,
 .readiness-panel {
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: rgba(18, 25, 34, 0.82);
+}
+
+.decision-rail {
+  display: grid;
+  align-self: start;
+  gap: 18px;
+}
+
+.strategy-panel {
+  min-width: 0;
+}
+
+.rosh-panel {
+  min-width: 0;
+}
+
+.rosh-content {
+  display: grid;
+  gap: 7px;
+  padding: 14px;
+}
+
+.rosh-content strong {
+  color: var(--accent);
+  font-size: 17px;
+}
+
+.rosh-content small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.rosh-content ul {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.strategy-content {
+  display: grid;
+  gap: 13px;
+  padding: 14px;
+}
+
+.strategy-conclusion,
+.strategy-conclusion > span,
+.strategy-metrics,
+.strategy-metrics > span,
+.strategy-actions {
+  display: flex;
+  align-items: center;
+}
+
+.strategy-conclusion {
+  gap: 10px;
+  color: var(--accent);
+}
+
+.strategy-conclusion > span,
+.strategy-metrics > span {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.strategy-conclusion small,
+.strategy-metrics small,
+.strategy-actions small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.strategy-conclusion strong {
+  color: var(--text);
+  font-size: 17px;
+}
+
+.strategy-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.strategy-metrics > span {
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+}
+
+.strategy-metrics strong {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.strategy-reasons {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.strategy-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.strategy-warnings span {
+  padding: 4px 6px;
+  border: 1px solid rgba(245, 185, 66, 0.35);
+  border-radius: 5px;
+  color: var(--warning);
+  background: rgba(245, 185, 66, 0.08);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.strategy-technical {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.strategy-technical summary {
+  cursor: pointer;
+}
+
+.strategy-technical code {
+  display: block;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+.strategy-technical ul {
+  margin: 7px 0 0;
+  padding-left: 18px;
+}
+
+.strategy-state {
+  display: flex;
+  min-height: 104px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 14px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.strategy-error {
+  color: var(--warning);
+}
+
+.strategy-actions {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
 }
 
 .section-heading {
@@ -750,6 +916,10 @@ p {
   }
 
   .readiness-panel {
+    width: 100%;
+  }
+
+  .decision-rail {
     width: 100%;
   }
 }

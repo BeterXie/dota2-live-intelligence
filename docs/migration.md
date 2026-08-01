@@ -25,14 +25,13 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - Vision exact-or-bucket economy evidence contract that retains verified legacy advantage buckets as display-only without inventing team totals.
 - Phase 4 R.O.S.H. V2 domain/service/repository foundation with signed relative scores, source timing, evidence hashes, locked-draft identity, causal reads, and append-only persistence.
 - selective STRATZ R.O.S.H. transport and verified lineup scoring with safe retry/error boundaries, pure fallback unless player coverage is 10/10, and loopback-only read/run APIs.
+- Phase 4 deterministic `live-strategy/1.0.0` with four focused rules, causal aggregation, replayable append-only recommendation persistence, loopback read/evaluate APIs, a standalone Strategy worker, and R.O.S.H./Strategy operator panels.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
 - exact team-total Vision recognition fixtures and accepted-state production;
-- R.O.S.H. operator UI;
-- strategy rules, recommendations, and persistence;
 - post-match ingestion and evaluation;
 - replay and health UI;
 - production container images and worker supervision;
@@ -48,4 +47,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Complete phase 4 with deterministic strategy rules, recommendation persistence, and the strategy workspace. Exact team-total Vision recognition remains a fail-closed enhancement; current bucket evidence is intentionally diagnostic-only.
+Implement phase 5 post-match ingestion, recommendation evaluation, replay, and comparison/deployment tooling. Exact team-total Vision recognition remains a fail-closed enhancement; current bucket evidence is intentionally diagnostic-only.

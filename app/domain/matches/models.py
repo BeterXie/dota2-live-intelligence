@@ -16,12 +16,19 @@ class MatchSummary:
     best_of: int | None
     status: str | None
     updated_at: datetime
+    team_one_id: int | None = None
+    team_two_id: int | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("scheduled_at", "updated_at"):
             value = getattr(self, field_name)
             if value is not None and value.utcoffset() is None:
                 raise ValueError(f"{field_name} must be timezone-aware")
+        if any(
+            value is not None and value <= 0
+            for value in (self.team_one_id, self.team_two_id)
+        ):
+            raise ValueError("team IDs must be positive")
 
 
 @dataclass(frozen=True, slots=True)

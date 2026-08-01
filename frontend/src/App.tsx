@@ -8,6 +8,8 @@ import { MatchList } from "./components/MatchList";
 import { useLiveMatches } from "./hooks/useLiveMatches";
 import { useLiveInput } from "./hooks/useLiveInput";
 import { useMatchDetail } from "./hooks/useMatchDetail";
+import { useRosh } from "./hooks/useRosh";
+import { useStrategy } from "./hooks/useStrategy";
 
 function formatAsOf(value: string): string {
   const parsed = new Date(value);
@@ -44,6 +46,16 @@ export default function App() {
     state.kind === "ready" ? state.page.asOf : null,
   );
   const liveInput = useLiveInput(
+    detailState.kind === "ready" ? detailState.detail.match.matchId : null,
+    detailState.kind === "ready" ? detailState.detail.selectedMap : null,
+    detailState.kind === "ready" ? detailState.detail.asOf : null,
+  );
+  const strategy = useStrategy(
+    detailState.kind === "ready" ? detailState.detail.match.matchId : null,
+    detailState.kind === "ready" ? detailState.detail.selectedMap : null,
+    detailState.kind === "ready" ? detailState.detail.asOf : null,
+  );
+  const rosh = useRosh(
     detailState.kind === "ready" ? detailState.detail.match.matchId : null,
     detailState.kind === "ready" ? detailState.detail.selectedMap : null,
     detailState.kind === "ready" ? detailState.detail.asOf : null,
@@ -95,6 +107,8 @@ export default function App() {
             <MatchDetailShell
               detail={detailState.detail}
               liveInput={liveInput}
+              strategy={strategy}
+              rosh={rosh}
               onSelectMap={setSelectedMap}
             />
           ) : detailState.kind === "error" ? (

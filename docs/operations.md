@@ -2,15 +2,16 @@
 
 ## Current processes
 
-Five independent developer processes are available in this slice:
+Six independent developer processes are available in this slice:
 
 - `python -m app.main`: loopback FastAPI service on port 8000;
 - `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
 - `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
 - `python -m workers.odds_collector`: complete live-odds group collection and persistence.
 - `python -m workers.vision`: process-local HLS capture, HUD recognition, and append-only Vision observations.
+- `python -m workers.strategy`: causal context evaluation and append-only deterministic recommendations.
 
-The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. The Vision worker supports `--once`, an explicit interval/layout, per-match isolation, content-based frame digests, and no raw-frame persistence. There is no strategy or post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
+The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. The Vision worker supports `--once`, an explicit interval/layout, per-match isolation, content-based frame digests, and no raw-frame persistence. The Strategy worker also supports `--once`, an explicit interval/match limit, per-match isolation, and safe error codes. There is no post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
 
 The API also exposes causal R.O.S.H. reads and a loopback-only manual run endpoint. Existing analyses remain readable without `STRATZ_API_TOKEN`; new runs fail with `rosh.stratz_not_configured` until the token is present in the API process environment. STRATZ retries only bounded network, 429, 5xx, and explicitly retryable GraphQL failures. Logs and API errors contain stable categories, never authorization headers or response payloads.
 
@@ -29,6 +30,7 @@ The current HUD recognizer emits verified economy advantage buckets, not exact t
 5. Start the API. The API repeats runtime preflight and fails before serving if readiness no longer holds.
 6. Start Vite for the current operator UI.
 7. After the legacy Match/Odds writer is intentionally stopped, run each collector once and then start each as its own supervised deployment process.
+8. Run the Strategy worker once, then start it as a separate supervised deployment process after causal inputs are available.
 
 The commands are listed in the repository [README](../README.md).
 
@@ -47,6 +49,8 @@ Manual draft save/lock endpoints accept requests only when the direct client add
 Manual game-state correction endpoints have the same loopback restriction. Each correction appends a normalized `manual_correction` row with confidence `1.0` and no screenshot path; causal reads never request external data and never mutate Vision history.
 
 The Vite operator UI calls these loopback APIs from the selected map workspace. Saving and locking drafts or appending game-state corrections never starts a worker or triggers strategy. The current forms use explicit numeric IDs and prevent incomplete or duplicate draft inputs before sending a request.
+
+Strategy reads are causal. The manual evaluate endpoint is loopback-only and appends the same deterministic recommendation as the worker for an identical context hash. Blocked inputs are still recorded as `no_action`; directional conflicts become `avoid`; no calibrated model means aligned signals remain `observe` without probability, edge, minimum price, or order data.
 
 ## Recovery
 

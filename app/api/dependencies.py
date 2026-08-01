@@ -9,6 +9,7 @@ from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
 from app.services.matches import MatchService
 from app.services.rosh import RoshAnalysisService
+from app.services.strategy import StrategyService
 
 
 def get_match_service(request: Request) -> MatchService:
@@ -37,6 +38,13 @@ def get_rosh_service(request: Request) -> RoshAnalysisService:
     if configured is None:
         raise RuntimeError("R.O.S.H. service was not initialized")
     return cast(RoshAnalysisService, configured)
+
+
+def get_strategy_service(request: Request) -> StrategyService:
+    configured = getattr(request.app.state, "strategy_service", None)
+    if configured is None:
+        raise RuntimeError("strategy service was not initialized")
+    return cast(StrategyService, configured)
 
 
 def require_loopback(request: Request) -> None:

@@ -117,6 +117,8 @@ test("renders ready data and switches the selected match shell", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
+    if (url.includes("/rosh?")) return Promise.resolve(response(null));
+    if (url.includes("/strategy/latest")) return Promise.resolve(response(null));
     if (url.includes("/draft?") || url.includes("/game-state?")) {
       return Promise.resolve(response(null));
     }
@@ -159,6 +161,80 @@ test("renders the empty state", async () => {
 
   expect(await screen.findByText("当前没有实时比赛")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "重新读取" })).toBeEnabled();
+});
+
+test("shows the explainable strategy conclusion and evaluates without orders", async () => {
+  const recommendation = {
+    recommendation_id: 1,
+    match_id: "rb-1001",
+    map_number: 1,
+    strategy_version: "live-strategy/1.0.0",
+    action: "observe",
+    recommended_side: "radiant",
+    market_type: "winner",
+    minimum_price: null,
+    observed_price: 1.84,
+    model_probability: null,
+    market_probability: 0.52,
+    edge: null,
+    confidence: 0.7,
+    risk_level: "medium",
+    reasons: ["Signals support radiant, but no calibrated value edge exists."],
+    warnings: ["strategy.model_probability_unavailable"],
+    context_references: [{
+      input_type: "odds",
+      identifier: "rb-1001:group-1",
+      observed_at: "2099-01-02T12:00:00Z",
+    }],
+    context_hash: "c".repeat(64),
+    decided_at: "2099-01-02T12:00:09Z",
+  };
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
+    if (url.includes("/draft?") || url.includes("/game-state?")) {
+      return Promise.resolve(response(null));
+    }
+    if (url.includes("/strategy/latest")) {
+      return Promise.resolve(response(recommendation));
+    }
+    if (url.includes("/rosh?")) {
+      return Promise.resolve(response({
+        analysis_id: 4,
+        match_id: "rb-1001",
+        map_number: 1,
+        draft_version: 2,
+        relative_advantage_score: 8.7,
+        advantage_side: "radiant",
+        confidence: 0.8,
+        scoring_mode: "pure",
+        player_coverage_count: 0,
+        factors: ["Radiant scaling window"],
+        formula_version: "dematus-rosh/test",
+        source_observed_at: "2099-01-02T12:00:08Z",
+        analyzed_at: "2099-01-02T12:00:08Z",
+      }));
+    }
+    if (init?.method === "POST" && url.endsWith("/strategy/evaluate")) {
+      return Promise.resolve(response({ ...recommendation, recommendation_id: 2 }));
+    }
+    return Promise.resolve(response(detailFor(0, 1)));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderApp();
+
+  expect(await screen.findByText("天辉 · 继续观察")).toBeInTheDocument();
+  expect(screen.getByText(
+    "Signals support radiant, but no calibrated value edge exists.",
+  )).toBeInTheDocument();
+  expect(screen.getByText("只保存建议，不创建订单")).toBeInTheDocument();
+  expect(screen.getByText("天辉 · 8.7")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "运行策略评估" }));
+
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+    "/api/matches/rb-1001/maps/1/strategy/evaluate",
+    expect.objectContaining({ method: "POST" }),
+  ));
 });
 
 test("renders the error state and retries", async () => {
@@ -205,6 +281,8 @@ test("validates and persists manual draft and game-state input", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
+    if (url.includes("/rosh?")) return Promise.resolve(response(null));
+    if (url.includes("/strategy/latest")) return Promise.resolve(response(null));
     if (init?.method === "POST" && url.endsWith("/game-state/corrections")) {
       return Promise.resolve(response({
         snapshot_id: 1,
@@ -274,6 +352,7 @@ test("validates and persists manual draft and game-state input", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "锁定阵容" }));
   expect(await screen.findByText("版本 2 · 已锁定")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "运行 R.O.S.H." })).toBeEnabled();
 
   const stateValues: Array<[string, string]> = [
     ["游戏时间（秒）", "600"],

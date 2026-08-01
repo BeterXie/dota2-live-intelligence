@@ -131,9 +131,7 @@ class MatchRepository:
                 else None
             ),
             "round": (
-                f"bo{observation.best_of}"
-                if observation.best_of is not None
-                else None
+                f"bo{observation.best_of}" if observation.best_of is not None else None
             ),
             "status": observation.status,
             "current_map": observation.current_map,
@@ -234,9 +232,7 @@ class MatchRepository:
                 ).scalars()
             )
 
-    def get_detail(
-        self, match_id: str, *, as_of: datetime
-    ) -> StoredMatchDetail | None:
+    def get_detail(self, match_id: str, *, as_of: datetime) -> StoredMatchDetail | None:
         if as_of.utcoffset() is None:
             raise ValueError("as_of must be timezone-aware")
         statement = text(
@@ -257,12 +253,15 @@ class MatchRepository:
             """
         )
         with self._session_factory() as session:
-            row = session.execute(
-                statement, {"match_id": match_id, "as_of": as_of}
-            ).mappings().one_or_none()
+            row = (
+                session.execute(statement, {"match_id": match_id, "as_of": as_of})
+                .mappings()
+                .one_or_none()
+            )
         if row is None:
             return None
         current_map = None
+        team_one_id = team_two_id = None
         try:
             metadata = json.loads(str(row["raw_json"] or "{}"))
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -271,6 +270,18 @@ class MatchRepository:
             value = metadata.get("current_map")
             if type(value) is int and 1 <= value <= 10:
                 current_map = value
+            teams = metadata.get("team")
+            if isinstance(teams, list):
+                by_position = {
+                    row.get("pos"): row.get("team_id")
+                    for row in teams
+                    if isinstance(row, dict)
+                    and row.get("pos") in {1, 2}
+                    and type(row.get("team_id")) is int
+                    and int(row["team_id"]) > 0
+                }
+                team_one_id = by_position.get(1)
+                team_two_id = by_position.get(2)
         return StoredMatchDetail(
             match=MatchSummary(
                 raybet_match_id=str(row["raybet_match_id"]),
@@ -283,6 +294,8 @@ class MatchRepository:
                 best_of=row["best_of"],
                 status=row["status"],
                 updated_at=utc_datetime(row["updated_at"], column="updated_at"),
+                team_one_id=team_one_id,
+                team_two_id=team_two_id,
             ),
             current_map=current_map,
         )

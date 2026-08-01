@@ -1,10 +1,14 @@
 import { Badge } from "@fluentui/react-components";
 import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
 import type { useLiveInput } from "../hooks/useLiveInput";
+import type { useStrategy } from "../hooks/useStrategy";
+import type { useRosh } from "../hooks/useRosh";
 import type { MatchDetail } from "../domain/matches";
 import { Freshness } from "./Freshness";
 import { LiveInputWorkspace } from "./LiveInputWorkspace";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { RoshPanel } from "./RoshPanel";
+import { StrategyPanel } from "./StrategyPanel";
 
 function formatOdds(value: number): string {
   return value.toFixed(2);
@@ -18,10 +22,14 @@ function formatGameTime(seconds: number): string {
 export function MatchDetailShell({
   detail,
   liveInput,
+  strategy,
+  rosh,
   onSelectMap,
 }: {
   detail: MatchDetail;
   liveInput: ReturnType<typeof useLiveInput>;
+  strategy: ReturnType<typeof useStrategy>;
+  rosh: ReturnType<typeof useRosh>;
   onSelectMap: (mapNumber: number) => void;
 }) {
   const match = detail.match;
@@ -131,7 +139,14 @@ export function MatchDetailShell({
             />
           ) : null}
         </main>
-        <ReadinessPanel readiness={detail.readiness} />
+        <aside className="decision-rail">
+          <RoshPanel
+            rosh={rosh}
+            draftLocked={liveInput.state.kind === "ready" && Boolean(liveInput.state.draft?.isLocked)}
+          />
+          <StrategyPanel strategy={strategy} />
+          <ReadinessPanel readiness={detail.readiness} />
+        </aside>
       </div>
     </div>
   );

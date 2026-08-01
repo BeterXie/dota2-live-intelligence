@@ -18,9 +18,11 @@ from sqlalchemy.exc import DBAPIError
 
 from app.api import create_app
 from app.domain.draft import DraftSlot
+from app.domain.live_context import InputReference
 from app.domain.matches import RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
 from app.domain.rosh import RoshAnalysis, RoshScoreResult
+from app.domain.strategy import StrategyRecommendation
 from app.domain.streams import StreamStatus
 from app.domain.vision import VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
@@ -31,6 +33,7 @@ from app.infrastructure.database.repositories import (
     MatchRepository,
     OddsRepository,
     RoshAnalysisRepository,
+    StrategyRecommendationRepository,
     StreamRepository,
     TeamRepository,
     VisionObservationRepository,
@@ -333,9 +336,7 @@ def test_repositories_read_reused_match_team_hero_and_complete_odds(
     match_count = MatchRepository(factory).count(status="live", as_of=as_of)
     teams = TeamRepository(factory).list()
     heroes = HeroRepository(factory).list()
-    odds = OddsRepository(factory).latest_complete_groups(
-        ("match-1",), as_of=as_of
-    )
+    odds = OddsRepository(factory).latest_complete_groups(("match-1",), as_of=as_of)
 
     assert matches[0].raybet_match_id == "match-1"
     assert matches[0].status == "2"
@@ -382,19 +383,21 @@ def test_match_collector_write_is_idempotent_safe_and_causally_ordered(
     assert not repository.upsert_observation(stale)
 
     with adopted_engine.connect() as connection:
-        row = connection.execute(
-            text(
-                """
+        row = (
+            connection.execute(
+                text(
+                    """
                 SELECT tournament, team_one, status, live_url, raw_json, updated_at
                 FROM raybet_matches
                 WHERE raybet_match_id = '2001'
                 """
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
         count = connection.execute(
-            text(
-                "SELECT COUNT(*) FROM raybet_matches WHERE raybet_match_id = '2001'"
-            )
+            text("SELECT COUNT(*) FROM raybet_matches WHERE raybet_match_id = '2001'")
         ).scalar_one()
         legacy_revision = connection.execute(
             text("SELECT version_num FROM alembic_version")
@@ -479,9 +482,7 @@ def test_odds_collector_writes_complete_group_idempotently_with_safe_evidence(
 
     assert len(rows) == 2
     assert {row["received_at"] for row in rows} == {observed_at.isoformat()}
-    assert {row["last_update"] for row in rows} == {
-        "2026-08-01T12:01:59+00:00"
-    }
+    assert {row["last_update"] for row in rows} == {"2026-08-01T12:01:59+00:00"}
     assert all(
         set(json.loads(row["raw_json"]))
         == {"schema", "odds_id", "odds_group_id", "source_observed_at"}
@@ -505,9 +506,7 @@ def test_stream_status_is_append_only_and_contains_no_capability(
 
     assert repository.record(status)
     assert not repository.record(status)
-    assert repository.latest(
-        "match-1", as_of=observed_at
-    ) == status
+    assert repository.latest("match-1", as_of=observed_at) == status
 
     inspector = inspect(adopted_engine)
     columns = {
@@ -654,9 +653,7 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
         )
     )
     streams.record(
-        StreamStatus(
-            "context-match", True, "raybet", base + timedelta(seconds=11)
-        )
+        StreamStatus("context-match", True, "raybet", base + timedelta(seconds=11))
     )
     slots = tuple(
         DraftSlot(
@@ -690,18 +687,14 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
     vision_service.observe(
         "context-match",
         1,
-        recognized=VisionRecognizedState(
-            600, 20_000, 18_500, 10, 7, False, 0.95
-        ),
+        recognized=VisionRecognizedState(600, 20_000, 18_500, 10, 7, False, 0.95),
         frame_sha256="c" * 64,
         captured_at=base + timedelta(seconds=14),
     )
     vision_service.observe(
         "context-match",
         1,
-        recognized=VisionRecognizedState(
-            605, 20_100, 18_600, 10, 7, False, 0.7
-        ),
+        recognized=VisionRecognizedState(605, 20_100, 18_600, 10, 7, False, 0.7),
         frame_sha256="d" * 64,
         captured_at=base + timedelta(seconds=16),
     )
@@ -723,9 +716,7 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
     before_manual = builder.build(
         "context-match", 1, as_of=base + timedelta(seconds=17)
     )
-    after_manual = builder.build(
-        "context-match", 1, as_of=base + timedelta(seconds=21)
-    )
+    after_manual = builder.build("context-match", 1, as_of=base + timedelta(seconds=21))
 
     assert before_manual.game_state is not None
     assert before_manual.game_state.source == "vision"
@@ -774,28 +765,38 @@ def test_rosh_analysis_is_idempotent_safe_and_append_only(
     retry = repository.record(analysis)
 
     assert saved == retry
-    assert repository.latest_for_draft(
-        "rosh-match",
-        1,
-        2,
-        as_of=datetime(2026, 8, 1, 16, 59, 30, tzinfo=UTC),
-    ) is None
-    assert repository.latest_for_draft(
-        "rosh-match",
-        1,
-        2,
-        as_of=datetime(2026, 8, 1, 17, tzinfo=UTC),
-    ) == saved
+    assert (
+        repository.latest_for_draft(
+            "rosh-match",
+            1,
+            2,
+            as_of=datetime(2026, 8, 1, 16, 59, 30, tzinfo=UTC),
+        )
+        is None
+    )
+    assert (
+        repository.latest_for_draft(
+            "rosh-match",
+            1,
+            2,
+            as_of=datetime(2026, 8, 1, 17, tzinfo=UTC),
+        )
+        == saved
+    )
     with adopted_engine.connect() as connection:
-        row = connection.execute(
-            text(
-                """
+        row = (
+            connection.execute(
+                text(
+                    """
                 SELECT factors_json, source_ref_json
                 FROM rosh_analyses_v2 WHERE analysis_id = :analysis_id
                 """
-            ),
-            {"analysis_id": saved.analysis_id},
-        ).mappings().one()
+                ),
+                {"analysis_id": saved.analysis_id},
+            )
+            .mappings()
+            .one()
+        )
         assert row["factors_json"] == ["radiant scaling window"]
         assert row["source_ref_json"] == {"stratz_response_sha256": "b" * 64}
     with adopted_engine.connect() as connection:
@@ -810,6 +811,89 @@ def test_rosh_analysis_is_idempotent_safe_and_append_only(
                         """
                     ),
                     {"analysis_id": saved.analysis_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_strategy_recommendation_is_idempotent_causal_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = StrategyRecommendationRepository(
+        create_session_factory(adopted_engine)
+    )
+    decided_at = datetime(2026, 8, 1, 17, 1, tzinfo=UTC)
+    recommendation = StrategyRecommendation(
+        None,
+        "strategy-match",
+        1,
+        "live-strategy/1.0.0",
+        "observe",
+        "radiant",
+        "winner",
+        None,
+        1.8,
+        None,
+        0.52,
+        None,
+        0.7,
+        "medium",
+        ("Signals support radiant without a calibrated value edge.",),
+        ("strategy.model_probability_unavailable",),
+        (InputReference("odds", "strategy-match:winner-map-1", decided_at),),
+        "c" * 64,
+        decided_at,
+    )
+
+    saved = repository.record(recommendation)
+    retry = repository.record(recommendation)
+
+    assert saved == retry
+    assert (
+        repository.latest(
+            "strategy-match",
+            1,
+            as_of=decided_at - timedelta(seconds=1),
+        )
+        is None
+    )
+    assert repository.latest("strategy-match", 1, as_of=decided_at) == saved
+    assert repository.history("strategy-match", 1, as_of=decided_at, limit=10) == (
+        saved,
+    )
+    with adopted_engine.connect() as connection:
+        row = (
+            connection.execute(
+                text(
+                    """
+                SELECT reasons_json, warnings_json, context_ref_json
+                FROM strategy_recommendations_v2
+                WHERE recommendation_id = :recommendation_id
+                """
+                ),
+                {"recommendation_id": saved.recommendation_id},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["reasons_json"] == [
+            "Signals support radiant without a calibrated value edge."
+        ]
+        assert row["warnings_json"] == ["strategy.model_probability_unavailable"]
+        assert row["context_ref_json"][0]["input_type"] == "odds"
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        DELETE FROM strategy_recommendations_v2
+                        WHERE recommendation_id = :recommendation_id
+                        """
+                    ),
+                    {"recommendation_id": saved.recommendation_id},
                 )
         finally:
             transaction.rollback()
@@ -892,23 +976,24 @@ def test_manual_draft_save_and_lock_are_append_only(
     draft = service.save_draft(
         "match-1", 1, slots=slots, actor="operator", created_at=draft_at
     )
-    locked = service.lock(
-        "match-1", 1, actor="operator", created_at=lock_at
-    )
+    locked = service.lock("match-1", 1, actor="operator", created_at=lock_at)
 
     assert draft.version == 1 and not draft.is_locked
     assert locked.version == 2 and locked.is_locked
     assert repository.latest("match-1", 1, as_of=draft_at) == draft
     assert repository.latest("match-1", 1, as_of=lock_at) == locked
     with adopted_engine.connect() as connection:
-        assert connection.execute(
-            text(
-                """
+        assert (
+            connection.execute(
+                text(
+                    """
                 SELECT COUNT(*) FROM live_draft_mappings
                 WHERE raybet_match_id = 'match-1' AND map_number = 1
                 """
-            )
-        ).scalar_one() == 20
+                )
+            ).scalar_one()
+            == 20
+        )
     with adopted_engine.connect() as connection:
         transaction = connection.begin()
         try:
