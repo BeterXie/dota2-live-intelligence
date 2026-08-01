@@ -2,7 +2,7 @@
 
 ## Current processes
 
-Six independent developer processes are available in this slice:
+Seven independent developer processes are available in this slice:
 
 - `python -m app.main`: loopback FastAPI service on port 8000;
 - `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
@@ -10,8 +10,9 @@ Six independent developer processes are available in this slice:
 - `python -m workers.odds_collector`: complete live-odds group collection and persistence.
 - `python -m workers.vision`: process-local HLS capture, HUD recognition, and append-only Vision observations.
 - `python -m workers.strategy`: causal context evaluation and append-only deterministic recommendations.
+- `python -m workers.postmatch`: dual-source final-result reconciliation and recommendation evaluation.
 
-The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. The Vision worker supports `--once`, an explicit interval/layout, per-match isolation, content-based frame digests, and no raw-frame persistence. The Strategy worker also supports `--once`, an explicit interval/match limit, per-match isolation, and safe error codes. There is no post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
+The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. Vision, Strategy, and Postmatch workers support `--once`, explicit polling scope, per-match isolation, and safe error codes. Workers update `worker_health_v2`; read-only health endpoints expose that projection. There is no Python supervisor or API process control.
 
 The API also exposes causal R.O.S.H. reads and a loopback-only manual run endpoint. Existing analyses remain readable without `STRATZ_API_TOKEN`; new runs fail with `rosh.stratz_not_configured` until the token is present in the API process environment. STRATZ retries only bounded network, 429, 5xx, and explicitly retryable GraphQL failures. Logs and API errors contain stable categories, never authorization headers or response payloads.
 
@@ -31,6 +32,7 @@ The current HUD recognizer emits verified economy advantage buckets, not exact t
 6. Start Vite for the current operator UI.
 7. After the legacy Match/Odds writer is intentionally stopped, run each collector once and then start each as its own supervised deployment process.
 8. Run the Strategy worker once, then start it as a separate supervised deployment process after causal inputs are available.
+9. Run the Postmatch worker once, then start it separately after the strategy writer.
 
 The commands are listed in the repository [README](../README.md).
 
@@ -60,5 +62,9 @@ Strategy reads are causal. The manual evaluate endpoint is loopback-only and app
 - If the UI cannot load matches, confirm the loopback API is running and inspect the API response. The UI does not contain a database URL or direct database access.
 - If a collector cycle is degraded, use its safe JSON `error_code`, match ID, and backoff fields. Full exceptions and upstream responses are intentionally absent.
 - Process supervision belongs to Docker, systemd, or the deployment platform; do not start or restart collectors through FastAPI.
+- If post-match stays pending, confirm an exact OpenDota core match has been ingested and that schedule, team-side names, and all ten locked heroes match. Never relax this to fuzzy identity.
+- OpenDota lookup is bounded by `POSTMATCH_OPENDOTA_CANDIDATE_LIMIT`; transport errors are isolated per map and logs never contain API responses or credentials.
+
+See [deployment, cutover, and rollback](deployment.md) for the non-simulated operational completion steps.
 
 Logs, screenshots, test reports, database dumps, signed stream URLs, cookies, tokens, and raw upstream payloads must not be committed. The current configuration contains no upstream credential or real-money wagering setting.

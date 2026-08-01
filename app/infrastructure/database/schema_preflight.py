@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0006_strategy_recommendations_v2"
+DLI_REVISION = "0008_worker_health_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -32,12 +32,27 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "radiant_team_id": BigInteger,
         "dire_team_id": BigInteger,
         "start_time": BigInteger,
+        "leagueid": BigInteger,
+        "radiant_win": Boolean,
+        "duration": Integer,
+        "radiant_score": Integer,
+        "dire_score": Integer,
+        "fetched_at": DateTime,
+    },
+    "match_players": {
+        "match_id": BigInteger,
+        "hero_id": BigInteger,
+        "is_radiant": Boolean,
     },
     "teams": {
         "team_id": BigInteger,
         "name": Text,
         "tag": Text,
         "logo_url": Text,
+    },
+    "leagues": {
+        "leagueid": BigInteger,
+        "name": Text,
     },
     "heroes": {
         "hero_id": BigInteger,
@@ -182,6 +197,49 @@ RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "decided_at": DateTime,
         "created_at": DateTime,
     },
+    "postmatch_results_v2": {
+        "result_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "draft_version": Integer,
+        "status": Text,
+        "winner_side": Text,
+        "raybet_winner_side": Text,
+        "opendota_winner_side": Text,
+        "dota_match_id": BigInteger,
+        "duration_seconds": Integer,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "blockers_json": JSON,
+        "raybet_evidence_hash": String,
+        "opendota_evidence_hash": String,
+        "input_hash": String,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "strategy_evaluations_v2": {
+        "evaluation_id": BigInteger,
+        "recommendation_id": BigInteger,
+        "result_id": BigInteger,
+        "dota_match_id": BigInteger,
+        "final_winner_side": Text,
+        "recommendation_correct": Boolean,
+        "closing_price": Float,
+        "maximum_favorable_price": Float,
+        "maximum_adverse_price": Float,
+        "result_json": JSON,
+        "evaluated_at": DateTime,
+        "created_at": DateTime,
+    },
+    "worker_health_v2": {
+        "component": Text,
+        "status": Text,
+        "heartbeat_at": DateTime,
+        "last_success_at": DateTime,
+        "last_error_at": DateTime,
+        "error_code": Text,
+        "details_json": JSON,
+    },
 }
 
 APPEND_ONLY_TRIGGERS = {
@@ -193,6 +251,8 @@ RUNTIME_APPEND_ONLY_TRIGGERS = {
     "vision_observations_v2": "vision_observations_v2_append_only",
     "rosh_analyses_v2": "rosh_analyses_v2_append_only",
     "strategy_recommendations_v2": "strategy_recommendations_v2_append_only",
+    "postmatch_results_v2": "postmatch_results_v2_append_only",
+    "strategy_evaluations_v2": "strategy_evaluations_v2_append_only",
 }
 REQUIRED_UNIQUE_CONSTRAINTS = {
     "odds_snapshots": frozenset({"raybet_match_id", "odds_id", "received_at"}),
@@ -597,7 +657,9 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
                   'stream_observations_v2',
                   'vision_observations_v2',
                   'rosh_analyses_v2',
-                  'strategy_recommendations_v2'
+                  'strategy_recommendations_v2',
+                  'postmatch_results_v2',
+                  'strategy_evaluations_v2'
               )
             """
         )

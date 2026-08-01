@@ -17,6 +17,7 @@ from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
     GameStateRepository,
+    HealthRepository,
     MatchRepository,
     OddsRepository,
     RoshAnalysisRepository,
@@ -29,6 +30,7 @@ from app.services.live_context import LiveMatchContextBuilder
 from app.services.strategy import StrategyService
 from app.services.strategy_engine import StrategyEngine
 from app.settings import SettingsError
+from workers.health import WorkerHealthReporter
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +218,7 @@ def run(arguments: argparse.Namespace) -> int:
             )
             return 2
         factory = create_session_factory(engine)
+        health = WorkerHealthReporter(HealthRepository(factory))
         matches = MatchRepository(factory)
         service = StrategyService(
             LiveMatchContextBuilder(
@@ -234,6 +237,11 @@ def run(arguments: argparse.Namespace) -> int:
         while True:
             started = time.monotonic()
             summary = worker.collect_once()
+            health.record(
+                "strategy",
+                degraded=summary.errors > 0,
+                details=asdict(summary),
+            )
             if arguments.once:
                 return 1 if summary.errors else 0
             delay = max(0.0, arguments.interval - (time.monotonic() - started))

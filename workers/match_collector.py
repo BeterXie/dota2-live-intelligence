@@ -13,7 +13,7 @@ from typing import Protocol
 
 from app.domain.matches import RayBetMatchObservation
 from app.infrastructure.database import build_engine, create_session_factory
-from app.infrastructure.database.repositories import MatchRepository
+from app.infrastructure.database.repositories import HealthRepository, MatchRepository
 from app.infrastructure.database.schema_preflight import run_preflight
 from app.infrastructure.raybet import (
     DEFAULT_RAYBET_BASE_URL,
@@ -26,6 +26,7 @@ from app.infrastructure.raybet import (
     normalize_match,
 )
 from app.settings import SettingsError
+from workers.health import WorkerHealthReporter
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +241,9 @@ def run(arguments: argparse.Namespace) -> int:
                 status="error",
             )
             return 2
-        repository = MatchRepository(create_session_factory(engine))
+        factory = create_session_factory(engine)
+        repository = MatchRepository(factory)
+        health = WorkerHealthReporter(HealthRepository(factory))
         backoff = ExponentialBackoff(
             initial_seconds=arguments.backoff_initial,
             maximum_seconds=arguments.backoff_max,
@@ -258,6 +261,11 @@ def run(arguments: argparse.Namespace) -> int:
             while True:
                 started = time.monotonic()
                 summary = collector.collect_once()
+                health.record(
+                    "raybet_match_collector",
+                    degraded=summary.errors > 0 or summary.backoff_skipped > 0,
+                    details=asdict(summary),
+                )
                 if arguments.once:
                     return 1 if summary.errors else 0
                 delay = max(0.0, arguments.interval - (time.monotonic() - started))

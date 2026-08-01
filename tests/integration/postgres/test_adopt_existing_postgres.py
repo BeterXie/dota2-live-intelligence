@@ -19,8 +19,9 @@ from sqlalchemy.exc import DBAPIError
 from app.api import create_app
 from app.domain.draft import DraftSlot
 from app.domain.live_context import InputReference
-from app.domain.matches import RayBetMatchObservation
+from app.domain.matches import MatchSummary, RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
+from app.domain.postmatch import OpenDotaMatchObservation, PostmatchResult
 from app.domain.rosh import RoshAnalysis, RoshScoreResult
 from app.domain.strategy import StrategyRecommendation
 from app.domain.streams import StreamStatus
@@ -29,9 +30,11 @@ from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
     GameStateRepository,
+    HealthRepository,
     HeroRepository,
     MatchRepository,
     OddsRepository,
+    PostmatchRepository,
     RoshAnalysisRepository,
     StrategyRecommendationRepository,
     StreamRepository,
@@ -122,7 +125,21 @@ def _create_legacy_contract(engine: Engine) -> None:
             match_id bigint PRIMARY KEY,
             radiant_team_id bigint,
             dire_team_id bigint,
-            start_time bigint
+            start_time bigint,
+            leagueid bigint,
+            radiant_win boolean,
+            duration integer,
+            radiant_score integer,
+            dire_score integer,
+            fetched_at timestamptz DEFAULT now()
+        )
+        """,
+        """
+        CREATE TABLE match_players (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            match_id bigint,
+            hero_id bigint,
+            is_radiant boolean
         )
         """,
         """
@@ -131,6 +148,12 @@ def _create_legacy_contract(engine: Engine) -> None:
             name text,
             tag text,
             logo_url text
+        )
+        """,
+        """
+        CREATE TABLE leagues (
+            leagueid bigint PRIMARY KEY,
+            name text
         )
         """,
         """
@@ -897,6 +920,185 @@ def test_strategy_recommendation_is_idempotent_causal_and_append_only(
                 )
         finally:
             transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_postmatch_result_evaluates_recommendation_idempotently_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    recommendations = StrategyRecommendationRepository(
+        create_session_factory(adopted_engine)
+    )
+    repository = PostmatchRepository(create_session_factory(adopted_engine))
+    observed_at = datetime(2026, 8, 1, 18, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name)
+                VALUES (7101, 'Post A'), (7202, 'Post B')
+                ON CONFLICT (team_id) DO NOTHING
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO leagues (leagueid, name) VALUES (7303, 'Post League')
+                ON CONFLICT (leagueid) DO NOTHING
+                """
+            )
+        )
+    identity = repository.resolve_opendota_identity(
+        MatchSummary(
+            "postmatch-strategy",
+            "Post League",
+            "Post A",
+            "Post B",
+            observed_at,
+            3,
+            "5",
+            observed_at,
+            11,
+            22,
+        )
+    )
+    assert identity is not None
+    core = repository.insert_core_match(
+        OpenDotaMatchObservation(
+            9001,
+            identity.team_one_id,
+            identity.team_two_id,
+            identity.league_id,
+            int(observed_at.timestamp()),
+            True,
+            2400,
+            30,
+            20,
+            (1, 2, 3, 4, 5),
+            (6, 7, 8, 9, 10),
+            observed_at,
+            "f" * 64,
+        )
+    )
+    assert core.dota_match_id == 9001
+    assert (
+        repository.insert_core_match(
+            OpenDotaMatchObservation(
+                9001,
+                identity.team_one_id,
+                identity.team_two_id,
+                identity.league_id,
+                int(observed_at.timestamp()),
+                True,
+                2400,
+                30,
+                20,
+                (1, 2, 3, 4, 5),
+                (6, 7, 8, 9, 10),
+                observed_at,
+                "f" * 64,
+            )
+        )
+        == core
+    )
+    decided_at = observed_at - timedelta(minutes=1)
+    recommendations.record(
+        StrategyRecommendation(
+            None,
+            "postmatch-strategy",
+            1,
+            "live-strategy/1.0.0",
+            "observe",
+            "radiant",
+            "winner",
+            None,
+            1.8,
+            None,
+            None,
+            None,
+            0.7,
+            "medium",
+            ("aligned",),
+            (),
+            (InputReference("odds", "g1", decided_at),),
+            "e" * 64,
+            decided_at,
+        )
+    )
+    result = PostmatchResult(
+        None,
+        "postmatch-strategy",
+        1,
+        2,
+        "confirmed",
+        "radiant",
+        "radiant",
+        "radiant",
+        9001,
+        2400,
+        30,
+        20,
+        (),
+        "a" * 64,
+        "b" * 64,
+        "d" * 64,
+        observed_at,
+    )
+
+    saved = repository.record(result)
+    assert repository.record(result) == saved
+    assert repository.evaluate(saved, evaluated_at=observed_at) == 1
+    assert repository.evaluate(saved, evaluated_at=observed_at) == 0
+    replay = repository.replay("postmatch-strategy", 1)
+    assert replay is not None
+    assert replay.result == saved
+    assert replay.recommendations[0].evaluation is not None
+    assert replay.recommendations[0].evaluation.recommendation_correct is True
+
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE postmatch_results_v2 SET status = 'pending'
+                        WHERE result_id = :result_id
+                        """
+                    ),
+                    {"result_id": saved.result_id},
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_worker_health_is_a_safe_mutable_projection(adopted_engine: Engine) -> None:
+    repository = HealthRepository(create_session_factory(adopted_engine))
+    first = datetime(2026, 8, 1, 18, tzinfo=UTC)
+    second = first + timedelta(seconds=5)
+
+    repository.record(
+        "strategy",
+        status="degraded",
+        heartbeat_at=first,
+        error_code="strategy.cycle_degraded",
+        details={"errors": 1},
+    )
+    repository.record(
+        "strategy",
+        status="ok",
+        heartbeat_at=second,
+        details={"evaluated": 3},
+    )
+
+    component = repository.list()[0]
+    assert component.status == "ok"
+    assert component.heartbeat_at == second
+    assert component.last_success_at == second
+    assert component.last_error_at == first
+    assert dict(component.details) == {"evaluated": 3}
 
 
 @pytest.mark.postgres

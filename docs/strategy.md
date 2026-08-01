@@ -20,4 +20,6 @@ The implemented deterministic version is `live-strategy/1.0.0`. It consumes one 
 
 Every persisted recommendation contains strategy version, match/map, decision time, action/side, available market values, confidence/risk, reasons, warnings, causal input references, and a deterministic context hash. The idempotency key is match/map/version/context hash. No recommendation contains credentials, upstream payloads, order, fill, settlement, or stake data.
 
-The standalone Strategy worker evaluates live matches with explicit current maps, isolates per-match failures, and supports `--once`, an explicit interval, and a bounded match limit. Causal latest/history reads are public; manual evaluation is loopback-only. Post-match evaluation is the next migration phase.
+The standalone Strategy worker evaluates live matches with explicit current maps, isolates per-match failures, and supports `--once`, an explicit interval, and a bounded match limit. Causal latest/history reads are public; manual evaluation is loopback-only.
+
+The Postmatch worker evaluates each recommendation at most once after a confirmed RayBet/OpenDota winner reconciliation. A directional recommendation is marked correct only when its side equals the final radiant/dire winner; recommendations without a side retain `null` correctness. Missing or conflicting final authority produces no evaluation.

@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation completes stages 2–4: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map APIs, append-only manual/Vision inputs, STRATZ-backed R.O.S.H. analysis, deterministic strategy recommendations, and a React workspace for live input, R.O.S.H., and strategy review. Recommendations never invoke an order path.
+The current implementation completes stages 2–4 and the code deliverables for stage 5: standalone collectors/workers, causal live context, STRATZ-backed R.O.S.H., deterministic recommendations, dual-source post-match reconciliation/evaluation, and an operator workspace with replay. Recommendations never invoke an order path. Live cutover and one-series acceptance remain deployment actions.
 
 ## Runtime authority and safety
 
@@ -12,6 +12,8 @@ The current implementation completes stages 2–4: standalone RayBet match/live-
 - Revision `0001_adopt_existing_postgres` validates the adopted schema and records only the independent DLI revision. It does not copy legacy migration history or rewrite legacy business tables.
 - Revisions `0002` and `0003` add DLI-owned append-only stream-status and Vision-observation tables; neither stores a signed stream URL or raw frame.
 - Revisions `0004`–`0006` add append-only R.O.S.H. analyses, correct the exact-versus-bucket Vision economy contract, and add replayable strategy recommendations.
+- Revision `0007` adds append-only post-match results and recommendation evaluations.
+- Revision `0008` adds the mutable, minimal worker-health projection.
 - The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
 
 See [database details](docs/database.md) before pointing the project at a reused database.
@@ -79,6 +81,10 @@ POST /api/matches/{match_id}/maps/{map_number}/rosh/run
 GET /api/matches/{match_id}/maps/{map_number}/strategy/latest?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}/strategy/history?as_of=<UTC timestamp>&limit=50
 POST /api/matches/{match_id}/maps/{map_number}/strategy/evaluate?as_of=<UTC timestamp>
+GET /api/replay?limit=50&offset=0
+GET /api/replay/{match_id}/maps/{map_number}
+GET /api/health
+GET /api/health/components
 ```
 
 These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
@@ -128,6 +134,18 @@ if ($LASTEXITCODE -ne 0) { throw "Strategy worker failed with exit code $LASTEXI
 & $python -m workers.strategy --interval 5
 if ($LASTEXITCODE -ne 0) { throw "Strategy worker exited with code $LASTEXITCODE" }
 ```
+
+Run post-match reconciliation once or continuously:
+
+```powershell
+& $python -m workers.postmatch --once
+if ($LASTEXITCODE -ne 0) { throw "Postmatch worker failed with exit code $LASTEXITCODE" }
+
+& $python -m workers.postmatch --interval 60
+if ($LASTEXITCODE -ne 0) { throw "Postmatch worker exited with code $LASTEXITCODE" }
+```
+
+The Postmatch worker considers only maps with persisted recommendations. It requires an explicit settled RayBet winner group, locked draft-side identity, and exactly one schedule/tournament/team-name/ten-hero OpenDota match. It first checks reused core tables, then performs a bounded exact OpenDota lookup and insert-only core ingestion. Missing facts remain pending; ambiguity or winner disagreement is a conflict. Confirmed results evaluate recommendations idempotently without creating orders or settlement records.
 
 ## Vision worker
 
@@ -212,13 +230,13 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent. There is no post-match worker yet.
-- STRATZ R.O.S.H. transport, scoring, persistence, causal read/run routes, and the R.O.S.H./Strategy workspace are implemented. Replay and component-health routes remain absent.
+- The Vision worker captures HLS frames and recognizes explicit supported HUD layouts. Current verified economy evidence is bucket-only and therefore diagnostic/display-only; exact team-total recognition fixtures are still absent.
+- STRATZ R.O.S.H. transport, scoring, persistence, causal read/run routes, and the R.O.S.H./Strategy/replay workspace are implemented. Read-only component health is shown without process controls.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
-- The causal `LiveMatchContextBuilder`, four deterministic strategy rules, recommendation persistence, and Strategy worker are implemented. Post-match ingestion and evaluation are not implemented.
+- The causal context, deterministic strategy, bounded OpenDota post-match ingestion, dual-source result persistence, recommendation evaluation, replay API, and replay panel are implemented. An absent exact OpenDota identity remains pending.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
-The next direct migration step is phase 5 post-match ingestion, recommendation evaluation, and replay.
+The remaining completion work is operational: run a full real series, cut over writers, verify rollback, and freeze/tag the legacy repository. These actions are intentionally not simulated by development tests.
 
 ## Documentation
 
@@ -226,4 +244,5 @@ The next direct migration step is phase 5 post-match ingestion, recommendation e
 - [Current causal-read boundary](docs/live-context.md)
 - [Strategy status and constraints](docs/strategy.md)
 - [Operations](docs/operations.md)
+- [Deployment, cutover, and rollback](docs/deployment.md)
 - [Migration status](docs/migration.md)

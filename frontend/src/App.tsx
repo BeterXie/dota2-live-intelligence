@@ -4,11 +4,14 @@ import { useEffect, useState } from "react";
 import { AppHeader } from "./components/AppHeader";
 import { MatchListEmpty, MatchListError, MatchListLoading } from "./components/MatchCollectionState";
 import { MatchDetailShell } from "./components/MatchDetailShell";
+import { HealthStrip } from "./components/HealthStrip";
 import { MatchList } from "./components/MatchList";
 import { useLiveMatches } from "./hooks/useLiveMatches";
+import { useHealth } from "./hooks/useHealth";
 import { useLiveInput } from "./hooks/useLiveInput";
 import { useMatchDetail } from "./hooks/useMatchDetail";
 import { useRosh } from "./hooks/useRosh";
+import { useReplay } from "./hooks/useReplay";
 import { useStrategy } from "./hooks/useStrategy";
 
 function formatAsOf(value: string): string {
@@ -24,6 +27,7 @@ function formatAsOf(value: string): string {
 
 export default function App() {
   const { state, refresh } = useLiveMatches();
+  const health = useHealth(state.kind === "ready");
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedMap, setSelectedMap] = useState<number | null>(null);
 
@@ -59,6 +63,10 @@ export default function App() {
     detailState.kind === "ready" ? detailState.detail.match.matchId : null,
     detailState.kind === "ready" ? detailState.detail.selectedMap : null,
     detailState.kind === "ready" ? detailState.detail.asOf : null,
+  );
+  const replay = useReplay(
+    detailState.kind === "ready" ? detailState.detail.match.matchId : null,
+    detailState.kind === "ready" ? detailState.detail.selectedMap : null,
   );
 
   function selectMatch(matchId: string): void {
@@ -101,6 +109,7 @@ export default function App() {
               </footer>
             </>
           )}
+          <HealthStrip state={health} />
         </aside>
         <section className="detail-area" aria-live="polite">
           {detailState.kind === "ready" ? (
@@ -109,6 +118,7 @@ export default function App() {
               liveInput={liveInput}
               strategy={strategy}
               rosh={rosh}
+              replay={replay}
               onSelectMap={setSelectedMap}
             />
           ) : detailState.kind === "error" ? (

@@ -18,6 +18,7 @@ from app.domain.streams import StreamCapability
 from app.domain.vision import VisionObservation, VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
+    HealthRepository,
     MatchRepository,
     StreamRepository,
     VisionObservationRepository,
@@ -35,6 +36,7 @@ from vision import (
     layout_by_name,
 )
 from vision.capture import VisionCaptureError
+from workers.health import WorkerHealthReporter
 
 logger = logging.getLogger(__name__)
 
@@ -301,6 +303,7 @@ def run(arguments: argparse.Namespace) -> int:
             )
             return 2
         factory = create_session_factory(engine)
+        health = WorkerHealthReporter(HealthRepository(factory))
         matches = MatchRepository(factory)
         streams = StreamRepository(factory)
         observations = VisionObservationService(VisionObservationRepository(factory))
@@ -319,6 +322,11 @@ def run(arguments: argparse.Namespace) -> int:
             while True:
                 started = time.monotonic()
                 summary = worker.collect_once()
+                health.record(
+                    "vision",
+                    degraded=summary.errors > 0,
+                    details=asdict(summary),
+                )
                 if arguments.once:
                     return 1 if summary.errors else 0
                 delay = max(0.0, arguments.interval - (time.monotonic() - started))

@@ -7,7 +7,9 @@ from fastapi import HTTPException, Request
 
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
+from app.services.health import HealthService
 from app.services.matches import MatchService
+from app.services.replay import ReplayService
 from app.services.rosh import RoshAnalysisService
 from app.services.strategy import StrategyService
 
@@ -33,6 +35,13 @@ def get_game_state_service(request: Request) -> GameStateService:
     return cast(GameStateService, configured)
 
 
+def get_health_service(request: Request) -> HealthService:
+    configured = getattr(request.app.state, "health_service", None)
+    if configured is None:
+        raise RuntimeError("health service was not initialized")
+    return cast(HealthService, configured)
+
+
 def get_rosh_service(request: Request) -> RoshAnalysisService:
     configured = getattr(request.app.state, "rosh_service", None)
     if configured is None:
@@ -45,6 +54,13 @@ def get_strategy_service(request: Request) -> StrategyService:
     if configured is None:
         raise RuntimeError("strategy service was not initialized")
     return cast(StrategyService, configured)
+
+
+def get_replay_service(request: Request) -> ReplayService:
+    configured = getattr(request.app.state, "replay_service", None)
+    if configured is None:
+        raise RuntimeError("replay service was not initialized")
+    return cast(ReplayService, configured)
 
 
 def require_loopback(request: Request) -> None:

@@ -3,10 +3,12 @@ import { Broadcast, Coins, Database, Pulse } from "@phosphor-icons/react";
 import type { useLiveInput } from "../hooks/useLiveInput";
 import type { useStrategy } from "../hooks/useStrategy";
 import type { useRosh } from "../hooks/useRosh";
+import type { ReplayState } from "../domain/replay";
 import type { MatchDetail } from "../domain/matches";
 import { Freshness } from "./Freshness";
 import { LiveInputWorkspace } from "./LiveInputWorkspace";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { ReplayPanel } from "./ReplayPanel";
 import { RoshPanel } from "./RoshPanel";
 import { StrategyPanel } from "./StrategyPanel";
 
@@ -24,12 +26,14 @@ export function MatchDetailShell({
   liveInput,
   strategy,
   rosh,
+  replay,
   onSelectMap,
 }: {
   detail: MatchDetail;
   liveInput: ReturnType<typeof useLiveInput>;
   strategy: ReturnType<typeof useStrategy>;
   rosh: ReturnType<typeof useRosh>;
+  replay: ReplayState;
   onSelectMap: (mapNumber: number) => void;
 }) {
   const match = detail.match;
@@ -145,6 +149,7 @@ export function MatchDetailShell({
             draftLocked={liveInput.state.kind === "ready" && Boolean(liveInput.state.draft?.isLocked)}
           />
           <StrategyPanel strategy={strategy} />
+          <ReplayPanel state={replay} />
           <ReadinessPanel readiness={detail.readiness} />
         </aside>
       </div>

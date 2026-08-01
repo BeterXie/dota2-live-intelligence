@@ -14,7 +14,11 @@ from typing import Protocol
 
 from app.domain.odds import CollectedOddsGroup
 from app.infrastructure.database import build_engine, create_session_factory
-from app.infrastructure.database.repositories import MatchRepository, OddsRepository
+from app.infrastructure.database.repositories import (
+    HealthRepository,
+    MatchRepository,
+    OddsRepository,
+)
 from app.infrastructure.database.schema_preflight import run_preflight
 from app.infrastructure.raybet import (
     DEFAULT_RAYBET_BASE_URL,
@@ -26,6 +30,7 @@ from app.infrastructure.raybet import (
     normalize_odds_response,
 )
 from app.settings import SettingsError
+from workers.health import WorkerHealthReporter
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +96,7 @@ class RayBetOddsCollector:
 
     def collect_once(self) -> OddsCollectionSummary:
         cycle_at = datetime.now(UTC)
-        match_ids = self._matches.list_live_ids(
-            as_of=cycle_at, limit=self._match_limit
-        )
+        match_ids = self._matches.list_live_ids(as_of=cycle_at, limit=self._match_limit)
         requests = groups = snapshots = unchanged = incomplete = errors = skipped = 0
         latest_observed_at: datetime | None = None
         for match_id in match_ids:
@@ -238,6 +241,7 @@ def run(arguments: argparse.Namespace) -> int:
             )
             return 2
         factory = create_session_factory(engine)
+        health = WorkerHealthReporter(HealthRepository(factory))
         matches = MatchRepository(factory)
         odds = OddsRepository(factory)
         backoff = ExponentialBackoff(
@@ -258,6 +262,11 @@ def run(arguments: argparse.Namespace) -> int:
             while True:
                 started = time.monotonic()
                 summary = collector.collect_once()
+                health.record(
+                    "raybet_odds_collector",
+                    degraded=summary.errors > 0 or summary.backoff_skipped > 0,
+                    details=asdict(summary),
+                )
                 if arguments.once:
                     return 1 if summary.errors else 0
                 delay = max(0.0, arguments.interval - (time.monotonic() - started))
