@@ -9,7 +9,9 @@ Four independent developer processes are available in this slice:
 - `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
 - `python -m workers.odds_collector`: complete live-odds group collection and persistence.
 
-The stream resolver is an internal instance-level capability for the future Vision process, not another service and not an API endpoint. There is no Vision, strategy, post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint yet. Do not create process controls in the API.
+The stream resolver is an internal instance-level capability for the future Vision process, not another service and not an API endpoint. The Vision observation persistence/acceptance boundary exists, but capture is not wired into a worker yet. There is no strategy or post-match worker, Python supervisor, worker heartbeat table, or component-health endpoint. Do not create process controls in the API.
+
+Unreadable frames produce no game-state observation. Recognized frames below confidence `0.9` are persisted as `display_only`; they must not enter strategy context. Evidence is a SHA-256 digest only, never a frame path, raw image, or stream capability.
 
 `docker-compose.yml` currently defines only `postgres-integration` under the `integration` profile. It is a disposable PostgreSQL management connection for integration tests, not the existing runtime database and not a production deployment definition. API and frontend container images do not exist in this slice.
 

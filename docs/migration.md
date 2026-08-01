@@ -19,12 +19,13 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - phase 3 manual draft save/read/lock APIs with strict ten-slot validation, causal reads, loopback write protection, advisory version allocation, and append-only locking.
 - phase 3 manual game-state correction/read APIs with legacy-contract validation, causal manual authority, loopback write protection, derived net-worth lead, and append-only persistence.
 - phase 3 operator UI for fixed-position draft entry, duplicate hero/player prevention, version locking, and source-labeled game-state corrections.
+- phase 3 append-only Vision V2 observation contract with a tested confidence acceptance boundary, digest-only evidence, and no zero snapshot for unreadable frames.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
-- Vision capture and observations;
+- Vision capture and HUD recognition worker wiring;
 - full `LiveMatchContextBuilder`;
 - R.O.S.H. analysis;
 - strategy rules, recommendations, and persistence;

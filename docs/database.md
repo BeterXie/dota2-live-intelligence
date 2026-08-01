@@ -13,12 +13,14 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0002_stream_observations_v2
+0003_vision_observations_v2
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
 
-Revision 0002 creates the DLI-owned append-only `stream_observations_v2` table and its match/time index. It stores only safe availability observations; it has no URL, query, token, cookie, or payload column. Strategy recommendations, evaluations, R.O.S.H. analyses, Vision V2 observations, and worker-health V2 tables remain future work.
+Revision 0002 creates the DLI-owned append-only `stream_observations_v2` table and its match/time index. It stores only safe availability observations; it has no URL, query, token, cookie, or payload column.
+
+Revision 0003 creates append-only `vision_observations_v2`. It stores normalized clock, economy, optional kills/pause, confidence, `accepted` versus `display_only`, capture time, and a lowercase SHA-256 frame digest. It has no frame path, image, stream URL, or raw recognition payload. Strategy recommendations, evaluations, R.O.S.H. analyses, and worker-health V2 tables remain future work.
 
 ## Required adopted schema
 
@@ -34,6 +36,7 @@ The preflight requires compatible columns in these existing tables:
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
 | `live_game_snapshots` | `snapshot_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `source`, `captured_at` |
 | `stream_observations_v2` | `observation_id`, `raybet_match_id`, `available`, `source`, `error_code`, `observed_at`, `created_at` |
+| `vision_observations_v2` | `observation_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `radiant_kills`, `dire_kills`, `is_paused`, `confidence`, `acceptance`, `frame_sha256`, `captured_at`, `created_at` |
 
 The check also requires:
 
@@ -45,9 +48,10 @@ The check also requires:
 - `live_draft_mappings_append_only` on `live_draft_mappings`;
 - `live_game_snapshots_append_only` on `live_game_snapshots`;
 - `stream_observations_v2_append_only` on `stream_observations_v2`;
+- `vision_observations_v2_append_only` on `vision_observations_v2`;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0002_stream_observations_v2` for runtime readiness.
+- `dli_alembic_version` at `0003_vision_observations_v2` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -58,6 +62,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
 - `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
 - `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
+- `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.

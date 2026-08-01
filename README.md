@@ -10,6 +10,7 @@ The current implementation completes stage 2 and begins stage 3: standalone RayB
 - The project reuses the existing PostgreSQL database; it does not copy historical data or provide SQLite fallback.
 - New migrations use `dli_alembic_version`. The legacy `alembic_version` table is required and is never updated, deleted, or replaced by this project.
 - Revision `0001_adopt_existing_postgres` validates the adopted schema and records only the independent DLI revision. It does not copy legacy migration history or rewrite legacy business tables.
+- Revisions `0002` and `0003` add DLI-owned append-only stream-status and Vision-observation tables; neither stores a signed stream URL or raw frame.
 - The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
 
 See [database details](docs/database.md) before pointing the project at a reused database.
@@ -171,7 +172,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- There is no Vision worker, strategy worker, or post-match worker.
+- The accepted/display-only Vision persistence boundary exists, but frame capture and recognition workers are not wired yet. There is no strategy worker or post-match worker.
 - R.O.S.H., strategy, replay, and component-health routes are absent.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The full `LiveMatchContext`, strategy engine, recommendation persistence, and post-match evaluation are not implemented.

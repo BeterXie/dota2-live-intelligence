@@ -21,6 +21,7 @@ from app.domain.draft import DraftSlot
 from app.domain.matches import RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
 from app.domain.streams import StreamStatus
+from app.domain.vision import VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
 from app.infrastructure.database.repositories import (
     DraftRepository,
@@ -30,10 +31,12 @@ from app.infrastructure.database.repositories import (
     OddsRepository,
     StreamRepository,
     TeamRepository,
+    VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
+from app.services.vision_observations import VisionObservationService
 from app.settings import require_database_url
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -522,6 +525,69 @@ def test_stream_status_is_append_only_and_contains_no_capability(
                         WHERE raybet_match_id = 'match-1'
                         """
                     )
+                )
+        finally:
+            transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_vision_observation_acceptance_is_safe_idempotent_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = VisionObservationRepository(create_session_factory(adopted_engine))
+    service = VisionObservationService(repository)
+    captured_at = datetime(2026, 8, 1, 12, 4, 30, tzinfo=UTC)
+    state = VisionRecognizedState(600, 20_000, 18_500, 10, 7, False, 0.95)
+
+    accepted = service.observe(
+        "vision-match",
+        1,
+        recognized=state,
+        frame_sha256="a" * 64,
+        captured_at=captured_at,
+    )
+    retry = service.observe(
+        "vision-match",
+        1,
+        recognized=state,
+        frame_sha256="a" * 64,
+        captured_at=captured_at,
+    )
+    display_only = service.observe(
+        "vision-match",
+        1,
+        recognized=VisionRecognizedState(605, 20_100, 18_600, 10, 7, False, 0.7),
+        frame_sha256="b" * 64,
+        captured_at=captured_at.replace(second=31),
+    )
+
+    assert accepted is not None and retry == accepted
+    assert accepted.acceptance == "accepted"
+    assert display_only is not None and display_only.acceptance == "display_only"
+    inspector = inspect(adopted_engine)
+    columns = {
+        column["name"] for column in inspector.get_columns("vision_observations_v2")
+    }
+    assert not columns.intersection({"url", "stream_url", "payload", "frame_path"})
+    with adopted_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM vision_observations_v2")
+            ).scalar_one()
+            == 2
+        )
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE vision_observations_v2 SET confidence = 1.0
+                        WHERE observation_id = :observation_id
+                        """
+                    ),
+                    {"observation_id": accepted.observation_id},
                 )
         finally:
             transaction.rollback()

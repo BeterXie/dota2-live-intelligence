@@ -1,6 +1,6 @@
 # Current causal-read boundary
 
-The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. Causal draft and dynamic game-state reads now exist, but there is no Vision V2 acceptance boundary, R.O.S.H., or strategy context builder yet. Safe stream status is available, while the signed capability stays process-local.
+The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. Causal draft and dynamic game-state reads and a Vision V2 acceptance boundary now exist, but there is no R.O.S.H. or strategy context builder yet. Safe stream status is available, while the signed capability stays process-local.
 
 The current match-list application service establishes the first causal boundary:
 
@@ -26,6 +26,8 @@ Current exclusions are intentional:
 
 The latest manual draft endpoint is also causal: it selects only complete ten-slot versions created at or before `as_of`. Drafts remain separate from match detail until the phase 3 context builder applies the locked-version authority rule.
 
-The game-state endpoint selects only snapshots captured at or before `as_of`. A manual correction has authority over Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history. The current reused table can represent clock, economy, and optional kills, but not pause state. Vision confidence acceptance and pause observations remain part of the upcoming Vision V2/context-builder slice.
+The game-state endpoint selects only legacy snapshots captured at or before `as_of`. A manual correction has authority over legacy Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history.
+
+New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted observations may enter the future context builder. The V2 contract adds optional pause state and digest-only frame evidence. Capture/recognition wiring and the causal merge with manual corrections are the next slice.
 
 When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.

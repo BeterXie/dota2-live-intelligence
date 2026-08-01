@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     Float,
     Integer,
@@ -18,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0002_stream_observations_v2"
+DLI_REVISION = "0003_vision_observations_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -116,6 +117,22 @@ RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "observed_at": DateTime,
         "created_at": DateTime,
     },
+    "vision_observations_v2": {
+        "observation_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "game_time_seconds": Integer,
+        "radiant_networth": BigInteger,
+        "dire_networth": BigInteger,
+        "radiant_kills": Integer,
+        "dire_kills": Integer,
+        "is_paused": Boolean,
+        "confidence": Float,
+        "acceptance": Text,
+        "frame_sha256": String,
+        "captured_at": DateTime,
+        "created_at": DateTime,
+    },
 }
 
 APPEND_ONLY_TRIGGERS = {
@@ -124,6 +141,7 @@ APPEND_ONLY_TRIGGERS = {
 }
 RUNTIME_APPEND_ONLY_TRIGGERS = {
     "stream_observations_v2": "stream_observations_v2_append_only",
+    "vision_observations_v2": "vision_observations_v2_append_only",
 }
 REQUIRED_UNIQUE_CONSTRAINTS = {
     "odds_snapshots": frozenset(
@@ -533,7 +551,8 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
               AND relation.relname IN (
                   'live_draft_mappings',
                   'live_game_snapshots',
-                  'stream_observations_v2'
+                  'stream_observations_v2',
+                  'vision_observations_v2'
               )
             """
         )
