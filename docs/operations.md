@@ -12,7 +12,7 @@ Seven independent developer processes are available in this slice:
 - `python -m workers.strategy`: causal context evaluation and append-only deterministic recommendations.
 - `python -m workers.postmatch`: dual-source final-result reconciliation and recommendation evaluation.
 
-The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. Vision, Strategy, and Postmatch workers support `--once`, explicit polling scope, per-match isolation, and safe error codes. Workers update `worker_health_v2`; read-only health endpoints expose that projection. There is no Python supervisor or API process control.
+The stream resolver is an internal instance-level Vision capability, not another service and not an API endpoint. Vision, Strategy, and Postmatch workers support `--once`, explicit polling scope, per-match isolation, and safe error codes. Every worker holds a component-specific PostgreSQL advisory lease, so a duplicate instance fails startup with `worker.already_running` while different components remain independent. Workers update `worker_health_v2`; read-only health endpoints expose that projection. There is no Python supervisor or API process control.
 
 The API also exposes causal R.O.S.H. reads and a loopback-only manual run endpoint. Existing analyses remain readable without `STRATZ_API_TOKEN`; new runs fail with `rosh.stratz_not_configured` until the token is present in the API process environment. STRATZ retries only bounded network, 429, 5xx, and explicitly retryable GraphQL failures. Logs and API errors contain stable categories, never authorization headers or response payloads.
 

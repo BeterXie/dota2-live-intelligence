@@ -37,7 +37,7 @@ from app.infrastructure.opendota import (
 from app.infrastructure.raybet import DEFAULT_RAYBET_BASE_URL, RayBetClient
 from app.infrastructure.raybet.client import RayBetOddsResponse
 from app.settings import SettingsError
-from workers.health import WorkerHealthReporter
+from workers.health import WorkerHealthReporter, WorkerLease
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +362,11 @@ def run(arguments: argparse.Namespace) -> int:
             status="error",
         )
         return 2
+    lease = WorkerLease.try_acquire(engine, "postmatch")
+    if lease is None:
+        _log("startup_failed", error_code="worker.already_running", status="error")
+        engine.dispose()
+        return 2
     try:
         report = run_preflight(engine)
         if not report.ready:
@@ -406,6 +411,7 @@ def run(arguments: argparse.Namespace) -> int:
                     return 1 if summary.errors or summary.conflicts else 0
                 time.sleep(max(0.0, arguments.interval - (time.monotonic() - started)))
     finally:
+        lease.close()
         engine.dispose()
 
 

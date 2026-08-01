@@ -47,6 +47,7 @@ from app.services.game_states import GameStateService
 from app.services.live_context import LiveMatchContextBuilder
 from app.services.vision_observations import VisionObservationService
 from app.settings import require_database_url
+from workers.health import WorkerLease
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -1099,6 +1100,23 @@ def test_worker_health_is_a_safe_mutable_projection(adopted_engine: Engine) -> N
     assert component.last_success_at == second
     assert component.last_error_at == first
     assert dict(component.details) == {"evaluated": 3}
+
+
+@pytest.mark.postgres
+def test_worker_lease_allows_only_one_same_component(adopted_engine: Engine) -> None:
+    first = WorkerLease.try_acquire(adopted_engine, "test-odds-worker")
+    assert first is not None
+    try:
+        assert WorkerLease.try_acquire(adopted_engine, "test-odds-worker") is None
+        other = WorkerLease.try_acquire(adopted_engine, "test-match-worker")
+        assert other is not None
+        other.close()
+    finally:
+        first.close()
+
+    retry = WorkerLease.try_acquire(adopted_engine, "test-odds-worker")
+    assert retry is not None
+    retry.close()
 
 
 @pytest.mark.postgres

@@ -88,6 +88,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `StrategyRecommendationRepository` idempotently appends one recommendation per match/map/version/context hash and provides bounded causal latest/history reads.
 - `PostmatchRepository` matches only exact stored OpenDota facts, appends normalized reconciliation results, evaluates recommendations once, and serves narrow replay records.
 - `HealthRepository` updates the latest heartbeat projection and exposes read-only component records; it contains no process-control operation.
+- `WorkerLease` holds one PostgreSQL session advisory lock per component for the process lifetime; it prevents duplicate DLI worker instances without claiming a business row or introducing a supervisor.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
