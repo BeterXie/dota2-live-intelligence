@@ -20,6 +20,7 @@ from app.api import create_app
 from app.domain.draft import DraftSlot
 from app.domain.matches import RayBetMatchObservation
 from app.domain.odds import CollectedOddsGroup, CollectedOddsOutcome
+from app.domain.rosh import RoshAnalysis, RoshScoreResult
 from app.domain.streams import StreamStatus
 from app.domain.vision import VisionRecognizedState
 from app.infrastructure.database import build_engine, create_session_factory
@@ -29,6 +30,7 @@ from app.infrastructure.database.repositories import (
     HeroRepository,
     MatchRepository,
     OddsRepository,
+    RoshAnalysisRepository,
     StreamRepository,
     TeamRepository,
     VisionObservationRepository,
@@ -557,7 +559,18 @@ def test_vision_observation_acceptance_is_safe_idempotent_and_append_only(
     display_only = service.observe(
         "vision-match",
         1,
-        recognized=VisionRecognizedState(605, 20_100, 18_600, 10, 7, False, 0.7),
+        recognized=VisionRecognizedState(
+            605,
+            None,
+            None,
+            10,
+            7,
+            None,
+            0.95,
+            "radiant",
+            11_000,
+            11_999,
+        ),
         frame_sha256="b" * 64,
         captured_at=captured_at.replace(second=31),
     )
@@ -725,6 +738,81 @@ def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
         reference.observed_at <= after_manual.as_of
         for reference in after_manual.input_references
     )
+
+
+@pytest.mark.postgres
+def test_rosh_analysis_is_idempotent_safe_and_append_only(
+    adopted_engine: Engine,
+) -> None:
+    repository = RoshAnalysisRepository(create_session_factory(adopted_engine))
+    analysis = RoshAnalysis(
+        None,
+        "rosh-match",
+        1,
+        2,
+        RoshScoreResult(
+            8.7,
+            None,
+            None,
+            "radiant",
+            0.8,
+            "pure",
+            0,
+            1_785_542_400,
+            1_785_196_800,
+            datetime(2026, 8, 1, 16, 59, tzinfo=UTC),
+            ("radiant scaling window",),
+            (("stratz_response_sha256", "b" * 64),),
+            "dematus-rosh/test",
+            "b" * 64,
+            "a" * 64,
+        ),
+        datetime(2026, 8, 1, 17, tzinfo=UTC),
+    )
+
+    saved = repository.record(analysis)
+    retry = repository.record(analysis)
+
+    assert saved == retry
+    assert repository.latest_for_draft(
+        "rosh-match",
+        1,
+        2,
+        as_of=datetime(2026, 8, 1, 16, 59, 30, tzinfo=UTC),
+    ) is None
+    assert repository.latest_for_draft(
+        "rosh-match",
+        1,
+        2,
+        as_of=datetime(2026, 8, 1, 17, tzinfo=UTC),
+    ) == saved
+    with adopted_engine.connect() as connection:
+        row = connection.execute(
+            text(
+                """
+                SELECT factors_json, source_ref_json
+                FROM rosh_analyses_v2 WHERE analysis_id = :analysis_id
+                """
+            ),
+            {"analysis_id": saved.analysis_id},
+        ).mappings().one()
+        assert row["factors_json"] == ["radiant scaling window"]
+        assert row["source_ref_json"] == {"stratz_response_sha256": "b" * 64}
+    with adopted_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            with pytest.raises(DBAPIError, match="append-only"):
+                connection.execute(
+                    text(
+                        """
+                        UPDATE rosh_analyses_v2 SET confidence = 1.0
+                        WHERE analysis_id = :analysis_id
+                        """
+                    ),
+                    {"analysis_id": saved.analysis_id},
+                )
+        finally:
+            transaction.rollback()
 
 
 @pytest.mark.postgres

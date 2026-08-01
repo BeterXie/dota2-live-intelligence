@@ -13,6 +13,7 @@ from app.domain.live_context import (
 from app.domain.live_state import GameStateSnapshot
 from app.domain.matches import StoredMatchDetail
 from app.domain.odds import OddsGroup
+from app.domain.rosh import RoshAnalysis
 from app.domain.streams import StreamStatus
 from app.domain.vision import VisionObservation
 
@@ -55,6 +56,17 @@ class ContextStreamReader(Protocol):
     def latest(self, match_id: str, *, as_of: datetime) -> StreamStatus | None: ...
 
 
+class ContextRoshReader(Protocol):
+    def latest_for_draft(
+        self,
+        match_id: str,
+        map_number: int,
+        draft_version: int,
+        *,
+        as_of: datetime,
+    ) -> RoshAnalysis | None: ...
+
+
 class ContextMatchNotFoundError(LookupError):
     pass
 
@@ -68,6 +80,7 @@ class LiveMatchContextBuilder:
         manual_states: ContextManualStateReader,
         vision: ContextVisionReader,
         streams: ContextStreamReader,
+        rosh: ContextRoshReader | None = None,
     ) -> None:
         self._matches = matches
         self._odds = odds
@@ -75,6 +88,7 @@ class LiveMatchContextBuilder:
         self._manual_states = manual_states
         self._vision = vision
         self._streams = streams
+        self._rosh = rosh
 
     def build(
         self, match_id: str, map_number: int, *, as_of: datetime | None = None
@@ -100,8 +114,15 @@ class LiveMatchContextBuilder:
         vision = self._vision.latest_accepted(match_id, map_number, as_of=effective)
         game_state = self._game_state(manual, vision)
         stream = self._streams.latest(match_id, as_of=effective)
+        rosh = (
+            self._rosh.latest_for_draft(
+                match_id, map_number, draft.version, as_of=effective
+            )
+            if self._rosh is not None and draft is not None
+            else None
+        )
         readiness = self._readiness(
-            stored, odds, draft, game_state, stream, as_of=effective
+            stored, odds, draft, game_state, stream, rosh, as_of=effective
         )
         return LiveMatchContext(
             match=stored.match,
@@ -109,9 +130,12 @@ class LiveMatchContextBuilder:
             draft=draft,
             game_state=game_state,
             odds=odds,
+            rosh=rosh,
             stream=stream,
             readiness=readiness,
-            input_references=self._references(stored, odds, draft, game_state, stream),
+            input_references=self._references(
+                stored, odds, draft, game_state, stream, rosh
+            ),
             as_of=effective,
         )
 
@@ -136,10 +160,14 @@ class LiveMatchContextBuilder:
         if vision is None:
             return None
         state = vision.state
+        radiant_networth = state.radiant_networth
+        dire_networth = state.dire_networth
+        if radiant_networth is None or dire_networth is None:
+            raise ValueError("vision.accepted_exact_networth_required")
         return GameStateContext(
             state.game_time_seconds,
-            state.radiant_networth,
-            state.dire_networth,
+            radiant_networth,
+            dire_networth,
             state.radiant_kills,
             state.dire_kills,
             state.is_paused,
@@ -156,6 +184,7 @@ class LiveMatchContextBuilder:
         draft: DraftVersion | None,
         game_state: GameStateContext | None,
         stream: StreamStatus | None,
+        rosh: RoshAnalysis | None,
         *,
         as_of: datetime,
     ) -> ContextReadiness:
@@ -200,15 +229,17 @@ class LiveMatchContextBuilder:
             blockers.append("stream.stale")
         else:
             stream_state = "ready"
-        blockers.append("rosh.analysis_missing")
+        rosh_state = "ready" if rosh is not None else "missing"
+        if rosh is None:
+            blockers.append("rosh.analysis_missing")
         return ContextReadiness(
             match=match_state,
             odds=odds_state,
             stream=stream_state,
             draft=draft_state,
             game_state=game_state_readiness,
-            rosh="missing",
-            strategy="blocked",
+            rosh=rosh_state,
+            strategy="ready" if not blockers else "blocked",
             blockers=tuple(blockers),
         )
 
@@ -219,6 +250,7 @@ class LiveMatchContextBuilder:
         draft: DraftVersion | None,
         game_state: GameStateContext | None,
         stream: StreamStatus | None,
+        rosh: RoshAnalysis | None,
     ) -> tuple[InputReference, ...]:
         references = [
             InputReference(
@@ -253,6 +285,14 @@ class LiveMatchContextBuilder:
                     "stream",
                     f"{stream.raybet_match_id}:{stream.observed_at.isoformat()}",
                     stream.observed_at,
+                )
+            )
+        if rosh is not None:
+            references.append(
+                InputReference(
+                    "rosh",
+                    f"rosh_analyses_v2:{rosh.analysis_id}",
+                    rosh.analyzed_at,
                 )
             )
         return tuple(references)

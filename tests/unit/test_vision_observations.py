@@ -60,3 +60,32 @@ def test_unreadable_frame_does_not_create_zero_observation() -> None:
 
     assert result is None
     assert repository.values == []
+
+
+def test_bucketed_economy_is_diagnostic_only_without_invented_totals() -> None:
+    repository = Repository()
+    service = VisionObservationService(repository)
+    bucket = VisionRecognizedState(
+        600,
+        None,
+        None,
+        10,
+        7,
+        None,
+        0.95,
+        "radiant",
+        11_000,
+        11_999,
+    )
+
+    saved = service.observe(
+        "match-1",
+        1,
+        recognized=bucket,
+        frame_sha256="c" * 64,
+        captured_at=NOW,
+    )
+
+    assert saved is not None and saved.acceptance == "display_only"
+    assert saved.state.radiant_networth is None
+    assert saved.state.dire_networth is None

@@ -7,6 +7,7 @@ from typing import Literal
 from app.domain.draft import DraftVersion
 from app.domain.matches import MatchSummary
 from app.domain.odds import OddsGroup
+from app.domain.rosh import RoshAnalysis
 from app.domain.streams import StreamStatus
 
 
@@ -58,6 +59,7 @@ class LiveMatchContext:
     draft: DraftVersion | None
     game_state: GameStateContext | None
     odds: OddsGroup | None
+    rosh: RoshAnalysis | None
     stream: StreamStatus | None
     readiness: ContextReadiness
     input_references: tuple[InputReference, ...]

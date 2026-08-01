@@ -6,6 +6,7 @@ from app.domain.draft import DraftSlot, DraftVersion
 from app.domain.live_state import GameStateSnapshot
 from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.odds import OddsGroup, OddsOutcome
+from app.domain.rosh import RoshAnalysis, RoshScoreResult
 from app.domain.streams import StreamStatus
 from app.domain.vision import VisionObservation, VisionRecognizedState
 from app.services.live_context import LiveMatchContextBuilder
@@ -116,9 +117,52 @@ class Readers:
             return None
         return StreamStatus(match_id, True, "raybet", NOW - timedelta(seconds=5))
 
+    def latest_for_draft(
+        self,
+        match_id: str,
+        map_number: int,
+        draft_version: int,
+        *,
+        as_of: datetime,
+    ) -> RoshAnalysis | None:
+        if not self.complete:
+            return None
+        return RoshAnalysis(
+            9,
+            match_id,
+            map_number,
+            draft_version,
+            RoshScoreResult(
+                8.7,
+                None,
+                None,
+                "radiant",
+                0.8,
+                "pure",
+                0,
+                1_785_542_400,
+                1_785_196_800,
+                NOW - timedelta(seconds=5),
+                ("radiant scaling window",),
+                (("stratz_response_sha256", "b" * 64),),
+                "dematus-rosh/test",
+                "b" * 64,
+                "a" * 64,
+            ),
+            NOW - timedelta(seconds=4),
+        )
 
-def builder(readers: Readers) -> LiveMatchContextBuilder:
-    return LiveMatchContextBuilder(readers, readers, readers, readers, readers, readers)
+
+def builder(readers: Readers, *, with_rosh: bool = False) -> LiveMatchContextBuilder:
+    return LiveMatchContextBuilder(
+        readers,
+        readers,
+        readers,
+        readers,
+        readers,
+        readers,
+        readers if with_rosh else None,
+    )
 
 
 def test_context_uses_manual_authority_and_causal_complete_inputs() -> None:
@@ -147,3 +191,12 @@ def test_context_reports_missing_inputs_without_manufacturing_state() -> None:
         "stream.status_missing",
         "rosh.analysis_missing",
     }
+
+
+def test_matching_rosh_analysis_makes_complete_context_strategy_ready() -> None:
+    context = builder(Readers(), with_rosh=True).build("match-1", 1, as_of=NOW)
+
+    assert context.rosh is not None and context.rosh.draft_version == 2
+    assert context.readiness.rosh == "ready"
+    assert context.readiness.strategy == "ready"
+    assert context.readiness.blockers == ()

@@ -40,6 +40,6 @@ New Vision observations are classified at a fixed `0.9` confidence boundary. Acc
 6. applies 120-second odds/stream freshness and 30-second game-state freshness;
 7. returns stable blockers plus deterministic record/time references for every selected input.
 
-R.O.S.H. currently contributes `rosh.analysis_missing`, keeping strategy readiness blocked. Phase 4 will replace that blocker only when an analysis for the selected locked draft version exists.
+R.O.S.H. contributes `rosh.analysis_missing` until a causal analysis for the selected locked draft version exists. When such an analysis is provided to the builder, its record/time reference is included and the R.O.S.H. readiness becomes ready. Strategy readiness still depends on every other blocker being clear.
 
 When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.

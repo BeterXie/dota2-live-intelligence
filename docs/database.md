@@ -13,14 +13,18 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0003_vision_observations_v2
+0005_vision_economy_evidence
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
 
 Revision 0002 creates the DLI-owned append-only `stream_observations_v2` table and its match/time index. It stores only safe availability observations; it has no URL, query, token, cookie, or payload column.
 
-Revision 0003 creates append-only `vision_observations_v2`. It stores normalized clock, economy, optional kills/pause, confidence, `accepted` versus `display_only`, capture time, and a lowercase SHA-256 frame digest. It has no frame path, image, stream URL, or raw recognition payload. Strategy recommendations, evaluations, R.O.S.H. analyses, and worker-health V2 tables remain future work.
+Revision 0003 creates append-only `vision_observations_v2`. It stores normalized clock, economy, optional kills/pause, confidence, `accepted` versus `display_only`, capture time, and a lowercase SHA-256 frame digest. It has no frame path, image, stream URL, or raw recognition payload. Strategy recommendations, evaluations, and worker-health V2 tables remain future work.
+
+Revision 0004 creates append-only `rosh_analyses_v2` with locked-draft identity, signed relative advantage, scoring mode, player coverage, source week/time, digest-only evidence references, and causal/idempotent keys. It deliberately does not contain stake multipliers, candidate hashes, parity profiles, or shadow-order fields.
+
+Revision 0005 corrects the Vision economy contract to represent either exact team totals or a normalized advantage bucket. Bucket-only observations are always `display_only`; accepted observations require exact totals. The system never derives or fills team totals from an advantage bucket.
 
 ## Required adopted schema
 
@@ -36,7 +40,8 @@ The preflight requires compatible columns in these existing tables:
 | `live_draft_mappings` | `raybet_match_id`, `map_number`, `version`, `team_id`, `side`, `position`, `hero_id`, `is_locked`, `created_at` |
 | `live_game_snapshots` | `snapshot_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `source`, `captured_at` |
 | `stream_observations_v2` | `observation_id`, `raybet_match_id`, `available`, `source`, `error_code`, `observed_at`, `created_at` |
-| `vision_observations_v2` | `observation_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, `radiant_networth`, `dire_networth`, `radiant_kills`, `dire_kills`, `is_paused`, `confidence`, `acceptance`, `frame_sha256`, `captured_at`, `created_at` |
+| `vision_observations_v2` | `observation_id`, `raybet_match_id`, `map_number`, `game_time_seconds`, exact or bucketed economy fields, `radiant_kills`, `dire_kills`, `is_paused`, `confidence`, `acceptance`, `frame_sha256`, `captured_at`, `created_at` |
+| `rosh_analyses_v2` | `analysis_id`, match/map/draft identity, formula/source timing, relative score, optional side scores, confidence/mode/coverage, factors/references, evidence/input hashes, `analyzed_at`, `created_at` |
 
 The check also requires:
 
@@ -49,9 +54,10 @@ The check also requires:
 - `live_game_snapshots_append_only` on `live_game_snapshots`;
 - `stream_observations_v2_append_only` on `stream_observations_v2`;
 - `vision_observations_v2_append_only` on `vision_observations_v2`;
+- `rosh_analyses_v2_append_only` on `rosh_analyses_v2`;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
-- `dli_alembic_version` at `0003_vision_observations_v2` for runtime readiness.
+- `dli_alembic_version` at `0005_vision_economy_evidence` for runtime readiness.
 
 Missing or incompatible requirements are reported as stable JSON check codes by `scripts.verify_migration_readiness` and prevent the API from starting.
 
@@ -64,6 +70,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
 - `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
 - `DraftRepository.latest_locked`, `GameStateRepository.latest_manual`, and `VisionObservationRepository.latest_accepted` provide the causal authority reads used by `LiveMatchContextBuilder`.
+- `RoshAnalysisRepository` idempotently records analyses and reads only a matching locked draft version whose source and analysis times do not exceed `as_of`.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.

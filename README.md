@@ -172,8 +172,8 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 
 ## Current limitations
 
-- The accepted/display-only Vision persistence boundary exists, but frame capture and recognition workers are not wired yet. There is no strategy worker or post-match worker.
-- R.O.S.H., strategy, replay, and component-health routes are absent.
+- The accepted/display-only Vision persistence boundary supports exact totals or diagnostic-only advantage buckets, but frame capture and recognition workers are not wired yet. There is no strategy worker or post-match worker.
+- The R.O.S.H. V2 persistence/service foundation exists, but STRATZ scoring transport and R.O.S.H. routes/UI remain absent. Strategy, replay, and component-health routes are absent.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The first causal `LiveMatchContextBuilder` is implemented. R.O.S.H. context, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.

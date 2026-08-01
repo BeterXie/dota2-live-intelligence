@@ -20,11 +20,15 @@ class VisionObservationRepository:
             INSERT INTO vision_observations_v2 (
                 raybet_match_id, map_number, game_time_seconds,
                 radiant_networth, dire_networth, radiant_kills, dire_kills,
-                is_paused, confidence, acceptance, frame_sha256, captured_at
+                is_paused, confidence, acceptance, frame_sha256, captured_at,
+                networth_advantage_side, networth_advantage_min,
+                networth_advantage_max
             ) VALUES (
                 :match_id, :map_number, :game_time_seconds,
                 :radiant_networth, :dire_networth, :radiant_kills, :dire_kills,
-                :is_paused, :confidence, :acceptance, :frame_sha256, :captured_at
+                :is_paused, :confidence, :acceptance, :frame_sha256, :captured_at,
+                :networth_advantage_side, :networth_advantage_min,
+                :networth_advantage_max
             )
             ON CONFLICT (raybet_match_id, map_number, captured_at) DO NOTHING
             RETURNING observation_id
@@ -43,6 +47,9 @@ class VisionObservationRepository:
             "acceptance": observation.acceptance,
             "frame_sha256": observation.frame_sha256,
             "captured_at": observation.captured_at,
+            "networth_advantage_side": observation.state.networth_advantage_side,
+            "networth_advantage_min": observation.state.networth_advantage_min,
+            "networth_advantage_max": observation.state.networth_advantage_max,
         }
         with session_scope(self._session_factory) as session:
             inserted_id = session.execute(statement, values).scalar_one_or_none()
@@ -55,14 +62,21 @@ class VisionObservationRepository:
                           AND map_number = :map_number
                           AND captured_at = :captured_at
                           AND game_time_seconds = :game_time_seconds
-                          AND radiant_networth = :radiant_networth
-                          AND dire_networth = :dire_networth
+                          AND radiant_networth IS NOT DISTINCT FROM
+                              :radiant_networth
+                          AND dire_networth IS NOT DISTINCT FROM :dire_networth
                           AND radiant_kills IS NOT DISTINCT FROM :radiant_kills
                           AND dire_kills IS NOT DISTINCT FROM :dire_kills
                           AND is_paused IS NOT DISTINCT FROM :is_paused
                           AND confidence = :confidence
                           AND acceptance = :acceptance
                           AND frame_sha256 = :frame_sha256
+                          AND networth_advantage_side IS NOT DISTINCT FROM
+                              :networth_advantage_side
+                          AND networth_advantage_min IS NOT DISTINCT FROM
+                              :networth_advantage_min
+                          AND networth_advantage_max IS NOT DISTINCT FROM
+                              :networth_advantage_max
                         """
                     ),
                     values,

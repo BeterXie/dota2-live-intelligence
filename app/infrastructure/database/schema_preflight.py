@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
@@ -19,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0003_vision_observations_v2"
+DLI_REVISION = "0005_vision_economy_evidence"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -124,6 +125,9 @@ RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "game_time_seconds": Integer,
         "radiant_networth": BigInteger,
         "dire_networth": BigInteger,
+        "networth_advantage_side": Text,
+        "networth_advantage_min": BigInteger,
+        "networth_advantage_max": BigInteger,
         "radiant_kills": Integer,
         "dire_kills": Integer,
         "is_paused": Boolean,
@@ -131,6 +135,29 @@ RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "acceptance": Text,
         "frame_sha256": String,
         "captured_at": DateTime,
+        "created_at": DateTime,
+    },
+    "rosh_analyses_v2": {
+        "analysis_id": BigInteger,
+        "raybet_match_id": Text,
+        "map_number": Integer,
+        "draft_version": Integer,
+        "formula_version": Text,
+        "relative_advantage_score": Float,
+        "radiant_score": Float,
+        "dire_score": Float,
+        "advantage_side": Text,
+        "confidence": Float,
+        "scoring_mode": Text,
+        "player_coverage_count": Integer,
+        "source_week": BigInteger,
+        "cache_week_start": BigInteger,
+        "source_observed_at": DateTime,
+        "factors_json": JSON,
+        "source_ref_json": JSON,
+        "input_hash": String,
+        "evidence_hash": String,
+        "analyzed_at": DateTime,
         "created_at": DateTime,
     },
 }
@@ -142,6 +169,7 @@ APPEND_ONLY_TRIGGERS = {
 RUNTIME_APPEND_ONLY_TRIGGERS = {
     "stream_observations_v2": "stream_observations_v2_append_only",
     "vision_observations_v2": "vision_observations_v2_append_only",
+    "rosh_analyses_v2": "rosh_analyses_v2_append_only",
 }
 REQUIRED_UNIQUE_CONSTRAINTS = {
     "odds_snapshots": frozenset(
@@ -552,7 +580,8 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
                   'live_draft_mappings',
                   'live_game_snapshots',
                   'stream_observations_v2',
-                  'vision_observations_v2'
+                  'vision_observations_v2',
+                  'rosh_analyses_v2'
               )
             """
         )

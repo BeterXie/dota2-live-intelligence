@@ -37,7 +37,8 @@ class VisionObservationService:
             raise ValueError("captured_at must be timezone-aware")
         acceptance: Literal["accepted", "display_only"] = (
             "accepted"
-            if recognized.confidence >= self._accepted_confidence
+            if recognized.has_exact_networth
+            and recognized.confidence >= self._accepted_confidence
             else "display_only"
         )
         observation = VisionObservation(
