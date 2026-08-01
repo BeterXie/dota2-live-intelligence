@@ -23,6 +23,7 @@ from app.infrastructure.database.repositories import (
     RoshAnalysisRepository,
     StrategyRecommendationRepository,
     StreamRepository,
+    TeamIdentityRepository,
     VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import run_preflight
@@ -233,6 +234,7 @@ def run(arguments: argparse.Namespace) -> int:
                 GameStateRepository(factory),
                 VisionObservationRepository(factory),
                 StreamRepository(factory),
+                TeamIdentityRepository(factory),
                 RoshAnalysisRepository(factory),
             ),
             StrategyEngine(),

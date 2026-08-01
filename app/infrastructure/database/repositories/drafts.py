@@ -91,7 +91,7 @@ class DraftRepository:
                         "raybet_match_id": match_id,
                         "map_number": map_number,
                         "version": version,
-                        "team_id": slot.team_id,
+                        "team_id": slot.canonical_team_id,
                         "side": slot.side,
                         "position": slot.position,
                         "hero_id": slot.hero_id,
@@ -195,7 +195,7 @@ class DraftRepository:
             version=int(version),
             slots=tuple(
                 DraftSlot(
-                    team_id=int(row["team_id"]),
+                    canonical_team_id=int(row["team_id"]),
                     side=str(row["side"]),
                     position=int(row["position"]),
                     hero_id=int(row["hero_id"]),

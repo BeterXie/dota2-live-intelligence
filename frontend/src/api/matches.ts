@@ -97,6 +97,13 @@ function parseSource(value: unknown): "raybet" {
   return value;
 }
 
+function parsePhase(value: unknown): "prematch" | "live" {
+  if (value !== "prematch" && value !== "live") {
+    throw new Error("API_RESPONSE_INVALID:phase");
+  }
+  return value;
+}
+
 function requiredNumber(record: Record<string, unknown>, field: string): number {
   const value = record[field];
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -126,6 +133,7 @@ function parseOdds(value: unknown): MatchOddsGroup | null {
     period: requiredString(value, "period"),
     observedAt: requiredDateTime(value, "observed_at"),
     source: parseSource(value.source),
+    phase: parsePhase(value.phase),
     freshnessSeconds: requiredInteger(value, "freshness_seconds"),
     outcomes: value.outcomes.map(parseOutcome),
   };
@@ -171,6 +179,7 @@ function parseMatch(value: unknown): LiveMatchSummary {
     scheduledAt: optionalDateTime(value, "scheduled_at"),
     bestOf: optionalInteger(value, "best_of"),
     status: optionalString(value, "status"),
+    phase: parsePhase(value.phase),
     updatedAt: requiredDateTime(value, "updated_at"),
     source: parseSource(value.source),
     latestOdds: parseOdds(value.latest_odds),

@@ -4,14 +4,14 @@ import { saveDraft } from "./liveInput";
 test("parses a complete saved draft response", async () => {
   const slots = [
     ...[1, 2, 3, 4, 5].map((position) => ({
-      team_id: 101,
+      canonical_team_id: 101,
       side: "radiant",
       position,
       hero_id: position,
       player_id: null,
     })),
     ...[1, 2, 3, 4, 5].map((position) => ({
-      team_id: 202,
+      canonical_team_id: 202,
       side: "dire",
       position,
       hero_id: position + 5,
@@ -36,7 +36,7 @@ test("parses a complete saved draft response", async () => {
   const saved = await saveDraft("rb-1001", 1, {
     actor: "operator",
     slots: slots.map((slot) => ({
-      teamId: slot.team_id,
+      canonicalTeamId: slot.canonical_team_id,
       side: slot.side as "radiant" | "dire",
       position: slot.position,
       heroId: slot.hero_id,

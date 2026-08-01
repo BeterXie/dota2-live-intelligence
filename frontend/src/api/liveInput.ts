@@ -54,7 +54,10 @@ function parseSlot(value: unknown): DraftSlot {
     throw new Error("API_RESPONSE_INVALID:draft.side");
   }
   return {
-    teamId: positiveInteger(value.team_id, "team_id"),
+    canonicalTeamId: positiveInteger(
+      value.canonical_team_id,
+      "canonical_team_id",
+    ),
     side: value.side,
     position: positiveInteger(value.position, "position"),
     heroId: positiveInteger(value.hero_id, "hero_id"),
@@ -161,7 +164,7 @@ export async function saveDraft(
     body: JSON.stringify({
       actor: input.actor,
       slots: input.slots.map((slot) => ({
-        team_id: slot.teamId,
+        canonical_team_id: slot.canonicalTeamId,
         side: slot.side,
         position: slot.position,
         hero_id: slot.heroId,

@@ -6,8 +6,8 @@ Seven independent developer processes are available in this slice:
 
 - `python -m app.main`: loopback FastAPI service on port 8000;
 - `npm run dev` from `frontend`: Vite development UI on port 5173 with `/api` proxied to the API.
-- `python -m workers.match_collector`: RayBet match discovery and idempotent metadata persistence;
-- `python -m workers.odds_collector`: complete live-odds group collection and persistence.
+- `python -m workers.match_collector`: RayBet pre-match/live discovery, append-only state snapshots, and legacy projection refresh;
+- `python -m workers.odds_collector`: phase-aware complete odds collection; pre-match and live groups use separate stores.
 - `python -m workers.vision`: process-local HLS capture, HUD recognition, and append-only Vision observations.
 - `python -m workers.strategy`: causal context evaluation and append-only deterministic recommendations.
 - `python -m workers.postmatch`: dual-source final-result reconciliation and recommendation evaluation.
@@ -42,7 +42,9 @@ Startup is blocked when the database is not PostgreSQL, is read-only, lacks requ
 
 Inventory and readiness scripts emit one JSON document to standard output and return nonzero on failure. Treat that nonzero status as a deployment stop; do not bypass it with an Alembic stamp.
 
-Both collectors support `--once`, explicit intervals, request timeouts, page/match limits, and bounded backoff. Defaults are documented in `.env.template`. The Match Collector fetches match metadata only; the Odds Collector selects live match IDs from PostgreSQL, fetches odds independently per match, and never triggers strategy.
+Both collectors support `--once`, explicit intervals, request timeouts, page/match limits, and bounded backoff. Defaults are documented in `.env.template`. The Match Collector fetches match metadata only. The Odds Collector selects causal phase IDs from PostgreSQL, polls live odds at `COLLECTOR_LIVE_INTERVAL_SECONDS`, polls pre-match odds at `COLLECTOR_PREMATCH_INTERVAL_SECONDS`, persists the phases separately, and never triggers strategy.
+
+Use the loopback-only `POST /api/team-identities` endpoint to append an explicit crosswalk before expecting a match to become strategy-ready. Provide canonical, RayBet, OpenDota, and STRATZ IDs when known. A correction is a later row, never an update. Draft entry uses canonical IDs only.
 
 The process-local resolver uses a short TTL and per-match backoff. It validates HTTPS scheme, host allowlist, port, path, userinfo, and fragments before returning a capability to an internal caller. Only the resulting safe availability status is appended to PostgreSQL.
 
@@ -52,7 +54,7 @@ Manual game-state correction endpoints have the same loopback restriction. Each 
 
 The Vite operator UI calls these loopback APIs from the selected map workspace. Saving and locking drafts or appending game-state corrections never starts a worker or triggers strategy. The current forms use explicit numeric IDs and prevent incomplete or duplicate draft inputs before sending a request.
 
-Strategy reads are causal. The manual evaluate endpoint is loopback-only and appends the same deterministic recommendation as the worker for an identical context hash. Blocked inputs are still recorded as `no_action`; directional conflicts become `avoid`; no calibrated model means aligned signals remain `observe` without probability, edge, minimum price, or order data.
+Strategy reads are causal. Match/map/team/status come from one historical snapshot and canonical draft teams must resolve to the snapshot's RayBet sides through the crosswalk. The manual evaluate endpoint is loopback-only and appends the same deterministic recommendation as the worker for an identical context hash. Blocked inputs are still recorded as `no_action`; directional conflicts become `avoid`; no calibrated model means aligned signals remain `observe` without probability, edge, minimum price, `consider_bet`, or order data. Pre-match odds are never promoted into this context.
 
 ## Recovery
 

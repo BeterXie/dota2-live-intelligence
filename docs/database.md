@@ -13,7 +13,7 @@ Alembic is configured with `version_table="dli_alembic_version"`. The legacy pro
 Current head:
 
 ```text
-0008_worker_health_v2
+0010_prematch_odds_v2
 ```
 
 Revision 0001 performs a fail-closed adoption preflight. When that check passes, Alembic records the revision in `dli_alembic_version`. The revision does not copy the legacy history, create replacement legacy tables, rewrite historical rows, or own a destructive downgrade.
@@ -31,6 +31,10 @@ Revision 0006 creates append-only `strategy_recommendations_v2`. Each row record
 Revision 0007 creates append-only `postmatch_results_v2` and `strategy_evaluations_v2`. Confirmed results record normalized RayBet/OpenDota winner agreement, exact map identity, safe evidence hashes, and observation time. Evaluations link one immutable recommendation to one confirmed result; they do not create order, fill, settlement, or notification rows.
 
 Revision 0008 creates `worker_health_v2`, a mutable latest-state projection keyed by component. It contains heartbeat/success/error times, one stable error code, and bounded safe counters. Unlike historical observations and decisions, a heartbeat is intentionally updated in place.
+
+Revision 0009 creates append-only `match_state_snapshots_v2` and `team_identity_mappings_v2`. Match snapshots keep phase, map, status, schedule, BO, team names, and RayBet team IDs together at one observation time. The migration backfills one safe baseline snapshot from each compatible `raybet_matches` projection row without copying `raw_json`. Team mappings version `canonical_team_id`, `raybet_team_id`, `opendota_team_id`, and `stratz_team_id` independently; corrections append later rows.
+
+Revision 0010 creates append-only `prematch_odds_snapshots_v2`. It stores normalized complete pre-match groups and digest-only evidence. Live `odds_snapshots` remains the only odds source for `LiveMatchContext` and strategy.
 
 ## Required adopted schema
 
@@ -54,6 +58,9 @@ The preflight requires compatible columns in these existing tables:
 | `postmatch_results_v2` | result identity/status, source winners, optional OpenDota match facts, blockers, digest-only evidence/input hashes, `observed_at`, `created_at` |
 | `strategy_evaluations_v2` | recommendation/result identity, final winner, optional correctness/price diagnostics, safe result summary, `evaluated_at`, `created_at` |
 | `worker_health_v2` | component/status, heartbeat/success/error times, stable error code, and safe details |
+| `match_state_snapshots_v2` | snapshot/match identity, phase and RayBet match type, match/map/team/status fields, state hash, observation time |
+| `team_identity_mappings_v2` | mapping identity, canonical/RayBet/OpenDota/STRATZ team IDs, source/actor/input hash, observation time |
+| `prematch_odds_snapshots_v2` | normalized pre-match group/outcome values, source/receipt times, evidence hash |
 
 The check also requires:
 
@@ -69,6 +76,7 @@ The check also requires:
 - `rosh_analyses_v2_append_only` on `rosh_analyses_v2`;
 - `strategy_recommendations_v2_append_only` on `strategy_recommendations_v2`;
 - append-only triggers on `postmatch_results_v2` and `strategy_evaluations_v2`;
+- append-only triggers on match-state snapshots, provider-team mappings, and pre-match odds;
 - a unique constraint on `odds_snapshots(raybet_match_id, odds_id, received_at)` for idempotent retries;
 - no other session holding a write lock on the reused live tables;
 - `dli_alembic_version` at `0008_worker_health_v2` for runtime readiness.
@@ -77,8 +85,10 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 
 ## Current access paths
 
-- `MatchRepository` reads `raybet_matches` with bounded pagination, an explicit `as_of` cutoff, and a `live` compatibility filter that accepts the legacy RayBet status `2` without exposing that transport detail to the UI.
+- `MatchRepository` appends changed state to `match_state_snapshots_v2`, reads the latest snapshot at explicit `as_of`, and updates `raybet_matches` only as a compatibility projection. Its phase query distinguishes pre-match type 3 from live types 1/2 and correlates both with the same RayBet match ID.
+- `TeamIdentityRepository` appends manual/verified mappings and resolves the latest pair at `as_of`. Domain and API contracts name all four ID namespaces explicitly; `live_draft_mappings.team_id` is treated only as its legacy storage name for `canonical_team_id`.
 - `OddsRepository` reads `odds_snapshots`, only accepts supported outcomes, and selects the latest complete outcome group available at `as_of`.
+- `PrematchOddsRepository` writes and reads only `prematch_odds_snapshots_v2`; no strategy repository reads this table.
 - `StreamRepository` appends safe availability observations and reads the latest status at or before `as_of`; no repository method accepts or returns a stream URL.
 - `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
 - `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
@@ -90,7 +100,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `HealthRepository` updates the latest heartbeat projection and exposes read-only component records; it contains no process-control operation.
 - `WorkerLease` holds one PostgreSQL session advisory lock per component for the process lifetime; it prevents duplicate DLI worker instances without claiming a business row or introducing a supervisor.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
-- `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
+- `MatchRepository.upsert_observation` serializes state changes under a transaction advisory lock, rejects same-time content conflicts, ignores older observations, appends a causal snapshot, and then refreshes the legacy projection.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.
 - API writes are limited to loopback-only manual draft and game-state endpoints; collector writes stay in standalone worker processes.
 
@@ -100,7 +110,7 @@ The reused game-state contract comes from legacy revision `20260801_0020`: maps 
 
 The legacy definitions and write paths were checked in the old migration, `live_betting/storage.py`, and `live_betting/monitor.py`. Legacy readers in monitoring, strict mapping, Vision team-side lookup, and stream scripts also consume parts of `raybet_matches.raw_json`.
 
-For rows touched by the new Match Collector, `raw_json` is deliberately replaced by a versioned minimal document containing match identity, schedule, BO/status, current map when explicit, and the exact two-team order. It is not a full upstream payload. Existing `live_url` values are not updated on conflict, while new rows use `NULL`; stream capability ownership remains outside these collectors. The Odds Collector likewise stores only odds/group IDs and normalized source time as row evidence.
+For rows touched by the new Match Collector, `raw_json` is deliberately replaced by a versioned minimal compatibility document containing match identity, phase, RayBet match type, schedule, BO/status, current map when explicit, and the exact two-team order with explicitly named RayBet IDs. It is not a full upstream payload and is not used for causal reads. Existing `live_url` values are not updated on conflict, while new rows use `NULL`; stream capability ownership remains outside these collectors. Live and pre-match odds stores likewise retain only normalized values, safe source time, and digest/minimal evidence.
 
 Do not run the legacy and DLI Match/Odds writers concurrently. Consumers that require fields outside the minimal documents must migrate to a narrow repository. The process-local resolver independently refreshes capabilities and never reads `raybet_matches.live_url` as authority.
 

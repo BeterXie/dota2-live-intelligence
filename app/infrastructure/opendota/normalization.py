@@ -8,6 +8,7 @@ from datetime import datetime
 from app.domain.draft import DraftVersion
 from app.domain.matches import MatchSummary
 from app.domain.postmatch import OpenDotaIdentity, OpenDotaMatchObservation
+from app.domain.teams import ProviderTeamPair
 
 
 def normalize_exact_match(
@@ -15,6 +16,7 @@ def normalize_exact_match(
     *,
     match: MatchSummary,
     draft: DraftVersion,
+    teams: ProviderTeamPair,
     identity: OpenDotaIdentity,
     observed_at: datetime,
 ) -> OpenDotaMatchObservation:
@@ -27,13 +29,19 @@ def normalize_exact_match(
     ):
         raise ValueError("postmatch.opendota_identity_invalid")
     radiant_provider_team = next(
-        iter({slot.team_id for slot in draft.slots if slot.side == "radiant"})
+        iter(
+            {
+                slot.canonical_team_id
+                for slot in draft.slots
+                if slot.side == "radiant"
+            }
+        )
     )
     radiant_team_id, dire_team_id = (
-        (identity.team_one_id, identity.team_two_id)
-        if radiant_provider_team == match.team_one_id
-        else (identity.team_two_id, identity.team_one_id)
-        if radiant_provider_team == match.team_two_id
+        (identity.opendota_team_one_id, identity.opendota_team_two_id)
+        if radiant_provider_team == teams.team_one.canonical_team_id
+        else (identity.opendota_team_two_id, identity.opendota_team_one_id)
+        if radiant_provider_team == teams.team_two.canonical_team_id
         else (0, 0)
     )
     if (

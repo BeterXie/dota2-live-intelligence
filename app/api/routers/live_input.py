@@ -25,7 +25,7 @@ MapNumber = Annotated[int, Path(ge=1, le=10)]
 class DraftSlotRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    team_id: PositiveInt
+    canonical_team_id: PositiveInt
     side: Literal["radiant", "dire"]
     position: Annotated[int, Field(ge=1, le=5)]
     hero_id: PositiveInt
@@ -48,7 +48,7 @@ class LockDraftRequest(BaseModel):
 class DraftSlotResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    team_id: int
+    canonical_team_id: int
     side: Literal["radiant", "dire"]
     position: int
     hero_id: int
@@ -75,7 +75,7 @@ def _response(version: DraftVersion) -> DraftVersionResponse:
         version=version.version,
         slots=tuple(
             DraftSlotResponse(
-                team_id=slot.team_id,
+                canonical_team_id=slot.canonical_team_id,
                 side=slot.side,
                 position=slot.position,
                 hero_id=slot.hero_id,
@@ -119,7 +119,7 @@ def save_draft(
             actor=request.actor,
             slots=tuple(
                 DraftSlot(
-                    team_id=slot.team_id,
+                    canonical_team_id=slot.canonical_team_id,
                     side=slot.side,
                     position=slot.position,
                     hero_id=slot.hero_id,

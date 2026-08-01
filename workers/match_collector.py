@@ -17,7 +17,7 @@ from app.infrastructure.database.repositories import HealthRepository, MatchRepo
 from app.infrastructure.database.schema_preflight import run_preflight
 from app.infrastructure.raybet import (
     DEFAULT_RAYBET_BASE_URL,
-    LIVE_MATCH_TYPES,
+    OPEN_MATCH_TYPES,
     ExponentialBackoff,
     MatchNormalizationError,
     RayBetClient,
@@ -91,7 +91,7 @@ class RayBetMatchCollector:
     def collect_once(self) -> CollectionSummary:
         requests = listed = persisted = stale = errors = backoff_skipped = 0
         seen: set[str] = set()
-        for match_type in LIVE_MATCH_TYPES:
+        for match_type in OPEN_MATCH_TYPES:
             for page_number in range(1, self._max_pages + 1):
                 request_key = f"match:{match_type}:{page_number}"
                 if self._backoff.blocked(request_key):
@@ -131,7 +131,9 @@ class RayBetMatchCollector:
                         continue
                     try:
                         observation = normalize_match(
-                            row, observed_at=result.received_at
+                            row,
+                            match_type=match_type,
+                            observed_at=result.received_at,
                         )
                         changed = self._repository.upsert_observation(observation)
                     except Exception as error:

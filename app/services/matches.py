@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.odds import OddsGroup
@@ -52,6 +52,12 @@ class StreamReader(Protocol):
     def latest(self, match_id: str, *, as_of: datetime) -> StreamStatus | None: ...
 
 
+class PrematchOddsReader(Protocol):
+    def latest_complete_group_for_period(
+        self, match_id: str, *, period: str, as_of: datetime
+    ) -> OddsGroup | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Readiness:
     match: str
@@ -63,6 +69,7 @@ class Readiness:
 class LatestOdds:
     group: OddsGroup
     source: str
+    phase: Literal["prematch", "live"]
     freshness_seconds: int
 
 
@@ -118,10 +125,12 @@ class MatchService:
         matches: MatchReader,
         odds: OddsReader,
         streams: StreamReader | None = None,
+        prematch_odds: PrematchOddsReader | None = None,
     ) -> None:
         self._matches = matches
         self._odds = odds
         self._streams = streams
+        self._prematch_odds = prematch_odds
 
     def list_matches(
         self,
@@ -141,13 +150,28 @@ class MatchService:
             status=status,
             as_of=effective_as_of,
         )
-        odds_by_match = self._odds.latest_complete_groups(
-            tuple(match.raybet_match_id for match in matches),
+        live_odds_by_match = self._odds.latest_complete_groups(
+            tuple(
+                match.raybet_match_id
+                for match in matches
+                if match.phase == "live"
+            ),
             as_of=effective_as_of,
         )
         items = tuple(
             self._build_item(
-                match, odds_by_match.get(match.raybet_match_id), effective_as_of
+                match,
+                (
+                    self._prematch_odds.latest_complete_group_for_period(
+                        match.raybet_match_id,
+                        period="map_1",
+                        as_of=effective_as_of,
+                    )
+                    if match.phase == "prematch"
+                    and self._prematch_odds is not None
+                    else live_odds_by_match.get(match.raybet_match_id)
+                ),
+                effective_as_of,
             )
             for match in matches
         )
@@ -187,10 +211,14 @@ class MatchService:
                 (match_id,), as_of=effective_as_of
             ).get(match_id)
         else:
-            odds = self._odds.latest_complete_group_for_period(
-                match_id,
-                period=f"map_{selected_map}",
-                as_of=effective_as_of,
+            repository = (
+                self._prematch_odds
+                if stored.match.phase == "prematch"
+                and self._prematch_odds is not None
+                else self._odds
+            )
+            odds = repository.latest_complete_group_for_period(
+                match_id, period=f"map_{selected_map}", as_of=effective_as_of
             )
         item = self._build_item(stored.match, odds, effective_as_of)
         status = (
@@ -261,6 +289,7 @@ class MatchService:
             latest_odds = LatestOdds(
                 group=odds,
                 source="raybet",
+                phase=match.phase,
                 freshness_seconds=freshness_seconds,
             )
         return MatchListItem(

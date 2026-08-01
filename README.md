@@ -14,6 +14,8 @@ The current implementation completes stages 2–4 and the code deliverables for 
 - Revisions `0004`–`0006` add append-only R.O.S.H. analyses, correct the exact-versus-bucket Vision economy contract, and add replayable strategy recommendations.
 - Revision `0007` adds append-only post-match results and recommendation evaluations.
 - Revision `0008` adds the mutable, minimal worker-health projection.
+- Revision `0009` adds append-only causal match-state snapshots and explicit canonical/RayBet/OpenDota/STRATZ team identity mappings.
+- Revision `0010` adds isolated append-only pre-match odds. These rows never enter live strategy reads.
 - The API runs the schema preflight before serving requests and fails closed if the database is incompatible or unsafe.
 
 See [database details](docs/database.md) before pointing the project at a reused database.
@@ -69,6 +71,7 @@ The implemented endpoint is:
 
 ```text
 GET /api/matches?status=live&limit=50&offset=0&as_of=<UTC timestamp>
+GET /api/matches?status=prematch&limit=50&offset=0&as_of=<UTC timestamp>
 GET /api/matches/{match_id}?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}/draft?as_of=<UTC timestamp>
@@ -76,6 +79,7 @@ POST /api/matches/{match_id}/maps/{map_number}/draft
 POST /api/matches/{match_id}/maps/{map_number}/draft/lock
 GET /api/matches/{match_id}/maps/{map_number}/game-state?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/game-state/corrections
+POST /api/team-identities
 GET /api/matches/{match_id}/maps/{map_number}/rosh?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/rosh/run
 GET /api/matches/{match_id}/maps/{map_number}/strategy/latest?as_of=<UTC timestamp>
@@ -111,19 +115,21 @@ if ($LASTEXITCODE -ne 0) { throw "Match Collector exited with code $LASTEXITCODE
 if ($LASTEXITCODE -ne 0) { throw "Odds Collector exited with code $LASTEXITCODE" }
 ```
 
-The Match Collector reads RayBet match types 3, 1, and 2. The Odds Collector reads only matches already stored with a live status, so pre-match transport is not presented as live odds. Both workers run database preflight before collection, isolate request/match failures, use bounded in-memory backoff, and emit JSON logs without payloads or credentials.
+The Match Collector reads RayBet pre-match type 3 and live types 1/2. It appends a normalized state snapshot whenever phase, map, team, schedule, BO, or status changes, while retaining `raybet_matches` only as the legacy compatibility projection. The Odds Collector reads both phases from those causal snapshots: pre-match groups go only to `prematch_odds_snapshots_v2`, while live groups continue to use `odds_snapshots`. The same RayBet match ID links both phases without allowing pre-match transport into live strategy. Both workers run database preflight before collection, isolate request/match failures, use bounded in-memory backoff, and emit JSON logs without payloads or credentials.
 
 The reused tables retain their legacy text-column contract. `raybet_matches.raw_json` and `odds_snapshots.raw_json` receive only minimal normalized evidence. Complete supported outcome groups are written atomically, transport receipt time remains `received_at`, provider `last_update` is normalized separately, and signed stream URLs are never persisted or logged.
 
 `StreamResolver` refreshes an allowlisted HTTPS HLS capability from the RayBet odds response and keeps it only in its instance cache for a short TTL. The append-only `stream_observations_v2` table records availability, source, observation time, and a stable error code without any URL field. The Vision worker consumes the capability in-process; it is never a public route.
 
-Manual draft writes are loopback-only. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
+Manual provider-team mapping writes are loopback-only and explicitly record `canonical_team_id`, `raybet_team_id`, `opendota_team_id`, and `stratz_team_id`. Corrections append a later mapping; provider IDs are never compared across namespaces.
+
+Manual draft writes are loopback-only. Draft/API fields use `canonical_team_id`; the reused `live_draft_mappings.team_id` column remains a compatibility storage column for that canonical value. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct canonical team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
 
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
 
 R.O.S.H. runs are loopback-only and require the latest manual draft to be locked. The STRATZ client performs the three verified lineup requests with bounded 429/5xx retry, uses player adjustment only with 10/10 player-stat coverage, and persists only normalized scores, timing, factors, and SHA-256 evidence references. Missing `STRATZ_API_TOKEN` blocks new runs without blocking causal reads of existing analyses. No token, authorization header, GraphQL payload, probability, stake, or order is persisted or returned.
 
-Strategy evaluation is deterministic at `live-strategy/1.0.0` and consumes only a persisted causal `LiveMatchContext`. Input blockers produce `no_action`, conflicting directions produce `avoid`, and an aligned direction without a calibrated model remains `observe`. R.O.S.H. scores are never converted into probabilities, edges, stakes, or orders. Manual evaluation is loopback-only; normal evaluation runs in the standalone Strategy worker.
+Strategy evaluation is deterministic at `live-strategy/1.0.0` and consumes only a persisted causal `LiveMatchContext`. Match metadata comes from the latest snapshot at `as_of`, and canonical-to-RayBet mapping is required before a draft side can select a market outcome. Input blockers produce `no_action`, conflicting directions produce `avoid`, and an aligned direction without a calibrated model remains `observe`. This first version is observation-only: it does not emit `consider_bet`, model probability, edge, minimum price, stake, or order. R.O.S.H. scores are never converted into those values. Manual evaluation is loopback-only; normal evaluation runs in the standalone Strategy worker.
 
 Run the Strategy worker once or continuously:
 
@@ -234,6 +240,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 - STRATZ R.O.S.H. transport, scoring, persistence, causal read/run routes, and the R.O.S.H./Strategy/replay workspace are implemented. Read-only component health is shown without process controls.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The causal context, deterministic strategy, bounded OpenDota post-match ingestion, dual-source result persistence, recommendation evaluation, replay API, and replay panel are implemented. An absent exact OpenDota identity remains pending.
+- Six sanitized fixed real-match regression cases cover match/map/draft/odds/Vision/strategy boundaries; one runs through dual-source post-match validation. They are regression evidence, not a claim of live cutover.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.
 
 The remaining completion work is operational: run a full real series, cut over writers, verify rollback, and freeze/tag the legacy repository. These actions are intentionally not simulated by development tests.

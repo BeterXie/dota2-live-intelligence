@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0008_worker_health_v2"
+DLI_REVISION = "0010_prematch_odds_v2"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -124,6 +124,53 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
 }
 
 RUNTIME_REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
+    "team_identity_mappings_v2": {
+        "mapping_id": BigInteger,
+        "canonical_team_id": BigInteger,
+        "raybet_team_id": BigInteger,
+        "opendota_team_id": BigInteger,
+        "stratz_team_id": BigInteger,
+        "source": Text,
+        "created_by": Text,
+        "input_hash": String,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "match_state_snapshots_v2": {
+        "snapshot_id": BigInteger,
+        "raybet_match_id": Text,
+        "phase": Text,
+        "raybet_match_type": Integer,
+        "tournament": Text,
+        "team_one_name": Text,
+        "team_two_name": Text,
+        "raybet_team_one_id": BigInteger,
+        "raybet_team_two_id": BigInteger,
+        "scheduled_at": DateTime,
+        "best_of": Integer,
+        "status": Text,
+        "current_map": Integer,
+        "state_hash": Text,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
+    "prematch_odds_snapshots_v2": {
+        "snapshot_id": BigInteger,
+        "raybet_match_id": Text,
+        "odds_id": Text,
+        "odds_group_id": Text,
+        "market_type": Text,
+        "period": Text,
+        "side": Text,
+        "line": Float,
+        "outcome_key": Text,
+        "price": Float,
+        "status": Text,
+        "source_observed_at": DateTime,
+        "evidence_hash": String,
+        "observed_at": DateTime,
+        "created_at": DateTime,
+    },
     "stream_observations_v2": {
         "observation_id": BigInteger,
         "raybet_match_id": Text,
@@ -247,6 +294,9 @@ APPEND_ONLY_TRIGGERS = {
     "live_game_snapshots": "live_game_snapshots_append_only",
 }
 RUNTIME_APPEND_ONLY_TRIGGERS = {
+    "team_identity_mappings_v2": "team_identity_mappings_v2_append_only",
+    "match_state_snapshots_v2": "match_state_snapshots_v2_append_only",
+    "prematch_odds_snapshots_v2": "prematch_odds_snapshots_v2_append_only",
     "stream_observations_v2": "stream_observations_v2_append_only",
     "vision_observations_v2": "vision_observations_v2_append_only",
     "rosh_analyses_v2": "rosh_analyses_v2_append_only",
@@ -660,6 +710,9 @@ def _append_only_triggers(connection: Connection) -> dict[str, set[str]]:
                   'strategy_recommendations_v2',
                   'postmatch_results_v2',
                   'strategy_evaluations_v2'
+                  ,'team_identity_mappings_v2'
+                  ,'match_state_snapshots_v2'
+                  ,'prematch_odds_snapshots_v2'
               )
             """
         )

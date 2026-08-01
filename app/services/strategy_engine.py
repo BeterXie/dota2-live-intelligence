@@ -139,15 +139,19 @@ def _outcome_key_for_side(context: LiveMatchContext, side: str) -> str | None:
     odds = context.odds
     if draft is None or odds is None:
         return None
-    team_ids = {slot.team_id for slot in draft.slots if slot.side == side}
+    team_ids = {
+        slot.canonical_team_id for slot in draft.slots if slot.side == side
+    }
     if len(team_ids) != 1:
         return None
     team_id = next(iter(team_ids))
+    if context.teams is None:
+        return None
     outcome_side = (
         "team_one"
-        if team_id == context.match.team_one_id
+        if team_id == context.teams.team_one.canonical_team_id
         else "team_two"
-        if team_id == context.match.team_two_id
+        if team_id == context.teams.team_two.canonical_team_id
         else None
     )
     if outcome_side is None:

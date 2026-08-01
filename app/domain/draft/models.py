@@ -6,7 +6,7 @@ from datetime import datetime
 
 @dataclass(frozen=True, slots=True)
 class DraftSlot:
-    team_id: int
+    canonical_team_id: int
     side: str
     position: int
     hero_id: int
@@ -52,7 +52,7 @@ def validate_draft_slots(slots: tuple[DraftSlot, ...]) -> None:
             raise ValueError("draft.side_invalid")
         if not 1 <= slot.position <= 5:
             raise ValueError("draft.position_invalid")
-        if slot.team_id <= 0 or slot.hero_id <= 0:
+        if slot.canonical_team_id <= 0 or slot.hero_id <= 0:
             raise ValueError("draft.identity_invalid")
         if slot.player_id is not None and slot.player_id <= 0:
             raise ValueError("draft.player_invalid")
@@ -65,7 +65,7 @@ def validate_draft_slots(slots: tuple[DraftSlot, ...]) -> None:
         heroes.add(slot.hero_id)
         if slot.player_id is not None:
             players.add(slot.player_id)
-        teams_by_side[slot.side].add(slot.team_id)
+        teams_by_side[slot.side].add(slot.canonical_team_id)
         positions_by_side[slot.side].add(slot.position)
     expected_positions = set(range(1, 6))
     if any(positions != expected_positions for positions in positions_by_side.values()):

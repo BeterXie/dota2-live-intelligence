@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
@@ -23,35 +24,48 @@ _STATUS_FILTER_SQL = """
     CAST(:status AS text) IS NULL
     OR (
         :status = 'live'
-        AND lower(status) IN ('2', 'live', 'in_progress', 'playing')
+        AND lower(snapshot.status) IN ('2', 'live', 'in_progress', 'playing')
     )
-    OR (:status <> 'live' AND lower(status) = :status)
+    OR (:status = 'prematch' AND snapshot.phase = 'prematch')
+    OR (
+        :status NOT IN ('live', 'prematch')
+        AND lower(snapshot.status) = :status
+    )
+)
+"""
+
+_LATEST_SNAPSHOTS_SQL = """
+WITH latest AS (
+    SELECT DISTINCT ON (raybet_match_id)
+        snapshot_id, raybet_match_id, phase, raybet_match_type, tournament,
+        team_one_name, team_two_name, raybet_team_one_id,
+        raybet_team_two_id, scheduled_at, best_of, status, current_map,
+        observed_at
+    FROM match_state_snapshots_v2
+    WHERE observed_at <= :as_of
+    ORDER BY raybet_match_id, observed_at DESC, snapshot_id DESC
 )
 """
 
 
 class MatchRepository:
-    """Read and safely update the reused RayBet match table."""
+    """Write the legacy projection and read DLI-owned causal state snapshots."""
 
     def __init__(self, session_factory: SessionFactory) -> None:
         self._session_factory = session_factory
 
     def count(self, *, status: str | None, as_of: datetime) -> int:
         statement = text(
-            """
-            SELECT COUNT(*)
-            FROM raybet_matches
+            _LATEST_SNAPSHOTS_SQL
+            + """
+            SELECT COUNT(*) FROM latest AS snapshot
             WHERE """
             + _STATUS_FILTER_SQL
-            + """
-              AND live_text_timestamp_utc(updated_at) <= :as_of
-            """
         )
         with self._session_factory() as session:
             return int(
                 session.execute(
-                    statement,
-                    {"status": status, "as_of": as_of},
+                    statement, {"status": status, "as_of": as_of}
                 ).scalar_one()
             )
 
@@ -64,24 +78,13 @@ class MatchRepository:
         as_of: datetime,
     ) -> tuple[MatchSummary, ...]:
         statement = text(
-            """
-            SELECT
-                raybet_match_id,
-                tournament,
-                team_one,
-                team_two,
-                live_text_timestamp_utc(scheduled_at) AS scheduled_at,
-                best_of,
-                status,
-                live_text_timestamp_utc(updated_at) AS updated_at
-            FROM raybet_matches
+            _LATEST_SNAPSHOTS_SQL
+            + """
+            SELECT * FROM latest AS snapshot
             WHERE """
             + _STATUS_FILTER_SQL
             + """
-              AND live_text_timestamp_utc(updated_at) <= :as_of
-            ORDER BY
-                live_text_timestamp_utc(scheduled_at) ASC NULLS LAST,
-                raybet_match_id ASC
+            ORDER BY scheduled_at ASC NULLS LAST, raybet_match_id ASC
             LIMIT :limit OFFSET :offset
             """
         )
@@ -95,98 +98,37 @@ class MatchRepository:
                     "as_of": as_of,
                 },
             ).mappings()
-            return tuple(
-                MatchSummary(
-                    raybet_match_id=str(row["raybet_match_id"]),
-                    tournament=row["tournament"],
-                    team_one=row["team_one"],
-                    team_two=row["team_two"],
-                    scheduled_at=optional_utc_datetime(
-                        row["scheduled_at"], column="scheduled_at"
-                    ),
-                    best_of=row["best_of"],
-                    status=row["status"],
-                    updated_at=utc_datetime(row["updated_at"], column="updated_at"),
-                )
-                for row in rows
-            )
+            return tuple(_summary(row) for row in rows)
 
     def upsert_observation(self, observation: RayBetMatchObservation) -> bool:
-        """Persist an observation without regressing newer provider state.
+        """Append changed match state, then refresh the legacy compatibility row."""
 
-        ``raw_json`` intentionally contains only a narrow normalized document.
-        The collector never stores the upstream payload or any stream URL.
-        Existing ``live_url`` values are left untouched on conflict because stream
-        ownership belongs to the later process-local resolver migration.
-        """
-
-        safe_metadata = {
-            "schema": "dli_raybet_match_v1",
-            "id": observation.raybet_match_id,
-            "game_id": 151,
-            "tournament_name": observation.tournament,
-            "start_time": (
-                observation.scheduled_at.isoformat()
-                if observation.scheduled_at is not None
-                else None
-            ),
-            "round": (
-                f"bo{observation.best_of}" if observation.best_of is not None else None
-            ),
+        safe_metadata = _safe_metadata(observation)
+        state_hash = hashlib.sha256(
+            json.dumps(
+                safe_metadata,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        snapshot_values = {
+            "raybet_match_id": observation.raybet_match_id,
+            "phase": observation.phase,
+            "raybet_match_type": observation.raybet_match_type,
+            "tournament": observation.tournament,
+            "team_one_name": observation.team_one,
+            "team_two_name": observation.team_two,
+            "raybet_team_one_id": observation.raybet_team_one_id,
+            "raybet_team_two_id": observation.raybet_team_two_id,
+            "scheduled_at": observation.scheduled_at,
+            "best_of": observation.best_of,
             "status": observation.status,
             "current_map": observation.current_map,
-            "team": [
-                {
-                    "pos": 1,
-                    "team_id": observation.team_one_id,
-                    "team_name": observation.team_one,
-                },
-                {
-                    "pos": 2,
-                    "team_id": observation.team_two_id,
-                    "team_name": observation.team_two,
-                },
-            ],
+            "state_hash": state_hash,
+            "observed_at": observation.observed_at,
         }
-        statement = text(
-            """
-            INSERT INTO raybet_matches (
-                raybet_match_id,
-                tournament,
-                team_one,
-                team_two,
-                scheduled_at,
-                best_of,
-                status,
-                live_url,
-                raw_json,
-                updated_at
-            ) VALUES (
-                :raybet_match_id,
-                :tournament,
-                :team_one,
-                :team_two,
-                :scheduled_at,
-                :best_of,
-                :status,
-                NULL,
-                :raw_json,
-                :updated_at
-            )
-            ON CONFLICT (raybet_match_id) DO UPDATE SET
-                tournament = EXCLUDED.tournament,
-                team_one = EXCLUDED.team_one,
-                team_two = EXCLUDED.team_two,
-                scheduled_at = EXCLUDED.scheduled_at,
-                best_of = EXCLUDED.best_of,
-                status = EXCLUDED.status,
-                raw_json = EXCLUDED.raw_json,
-                updated_at = EXCLUDED.updated_at
-            WHERE live_text_timestamp_utc(EXCLUDED.updated_at)
-                  > live_text_timestamp_utc(raybet_matches.updated_at)
-            """
-        )
-        values = {
+        projection_values = {
             "raybet_match_id": observation.raybet_match_id,
             "tournament": observation.tournament,
             "team_one": observation.team_one,
@@ -207,20 +149,97 @@ class MatchRepository:
             "updated_at": observation.observed_at.isoformat(),
         }
         with session_scope(self._session_factory) as session:
-            result = cast(CursorResult[Any], session.execute(statement, values))
-            return result.rowcount == 1
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"dli-match-state:{observation.raybet_match_id}"},
+            )
+            same_time_hash = session.execute(
+                text(
+                    """
+                    SELECT state_hash FROM match_state_snapshots_v2
+                    WHERE raybet_match_id = :raybet_match_id
+                      AND observed_at = :observed_at
+                    """
+                ),
+                snapshot_values,
+            ).scalar_one_or_none()
+            if same_time_hash is not None:
+                if str(same_time_hash) != state_hash:
+                    raise ValueError("match_state.observation_conflict")
+                return False
+            latest = (
+                session.execute(
+                    text(
+                        """
+                        SELECT state_hash, observed_at
+                        FROM match_state_snapshots_v2
+                        WHERE raybet_match_id = :raybet_match_id
+                        ORDER BY observed_at DESC, snapshot_id DESC LIMIT 1
+                        """
+                    ),
+                    snapshot_values,
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if latest is not None and utc_datetime(
+                latest["observed_at"], column="observed_at"
+            ) > observation.observed_at:
+                return False
+            changed = latest is None or str(latest["state_hash"]) != state_hash
+            if changed:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO match_state_snapshots_v2 (
+                            raybet_match_id, phase, raybet_match_type, tournament,
+                            team_one_name, team_two_name, raybet_team_one_id,
+                            raybet_team_two_id, scheduled_at, best_of, status,
+                            current_map, state_hash, observed_at
+                        ) VALUES (
+                            :raybet_match_id, :phase, :raybet_match_type,
+                            :tournament, :team_one_name, :team_two_name,
+                            :raybet_team_one_id, :raybet_team_two_id,
+                            :scheduled_at, :best_of, :status, :current_map,
+                            :state_hash, :observed_at
+                        )
+                        """
+                    ),
+                    snapshot_values,
+                )
+            projection = cast(
+                CursorResult[Any],
+                session.execute(_PROJECTION_UPSERT, projection_values),
+            )
+            if projection.rowcount not in {0, 1}:
+                raise RuntimeError("match_state.projection_write_invalid")
+            return changed
 
     def list_live_ids(self, *, as_of: datetime, limit: int = 100) -> tuple[str, ...]:
+        return self.list_phase_ids(phase="live", as_of=as_of, limit=limit)
+
+    def list_phase_ids(
+        self,
+        *,
+        phase: Literal["prematch", "live"],
+        as_of: datetime,
+        limit: int = 100,
+    ) -> tuple[str, ...]:
         if as_of.utcoffset() is None:
             raise ValueError("as_of must be timezone-aware")
+        status_clause = (
+            "AND lower(snapshot.status) IN ('2', 'live', 'in_progress', 'playing')"
+            if phase == "live"
+            else ""
+        )
         statement = text(
-            """
-            SELECT raybet_match_id
-            FROM raybet_matches
-            WHERE lower(status) IN ('2', 'live', 'in_progress', 'playing')
-              AND live_text_timestamp_utc(updated_at) <= :as_of
-            ORDER BY live_text_timestamp_utc(updated_at) DESC,
-                     raybet_match_id ASC
+            _LATEST_SNAPSHOTS_SQL
+            + f"""
+            SELECT snapshot.raybet_match_id
+            FROM latest AS snapshot
+            WHERE snapshot.phase = :phase
+              {status_clause}
+            ORDER BY snapshot.observed_at DESC, snapshot.raybet_match_id ASC
             LIMIT :limit
             """
         )
@@ -228,7 +247,8 @@ class MatchRepository:
             return tuple(
                 str(value)
                 for value in session.execute(
-                    statement, {"as_of": as_of, "limit": limit}
+                    statement,
+                    {"phase": phase, "as_of": as_of, "limit": limit},
                 ).scalars()
             )
 
@@ -238,18 +258,13 @@ class MatchRepository:
         statement = text(
             """
             SELECT
-                raybet_match_id,
-                tournament,
-                team_one,
-                team_two,
-                live_text_timestamp_utc(scheduled_at) AS scheduled_at,
-                best_of,
-                status,
-                raw_json,
-                live_text_timestamp_utc(updated_at) AS updated_at
-            FROM raybet_matches
-            WHERE raybet_match_id = :match_id
-              AND live_text_timestamp_utc(updated_at) <= :as_of
+                snapshot_id, raybet_match_id, phase, raybet_match_type,
+                tournament, team_one_name, team_two_name,
+                raybet_team_one_id, raybet_team_two_id, scheduled_at, best_of,
+                status, current_map, observed_at
+            FROM match_state_snapshots_v2
+            WHERE raybet_match_id = :match_id AND observed_at <= :as_of
+            ORDER BY observed_at DESC, snapshot_id DESC LIMIT 1
             """
         )
         with self._session_factory() as session:
@@ -260,42 +275,96 @@ class MatchRepository:
             )
         if row is None:
             return None
-        current_map = None
-        team_one_id = team_two_id = None
-        try:
-            metadata = json.loads(str(row["raw_json"] or "{}"))
-        except (TypeError, ValueError, json.JSONDecodeError):
-            metadata = {}
-        if isinstance(metadata, dict):
-            value = metadata.get("current_map")
-            if type(value) is int and 1 <= value <= 10:
-                current_map = value
-            teams = metadata.get("team")
-            if isinstance(teams, list):
-                by_position = {
-                    row.get("pos"): row.get("team_id")
-                    for row in teams
-                    if isinstance(row, dict)
-                    and row.get("pos") in {1, 2}
-                    and type(row.get("team_id")) is int
-                    and int(row["team_id"]) > 0
-                }
-                team_one_id = by_position.get(1)
-                team_two_id = by_position.get(2)
         return StoredMatchDetail(
-            match=MatchSummary(
-                raybet_match_id=str(row["raybet_match_id"]),
-                tournament=row["tournament"],
-                team_one=row["team_one"],
-                team_two=row["team_two"],
-                scheduled_at=optional_utc_datetime(
-                    row["scheduled_at"], column="scheduled_at"
-                ),
-                best_of=row["best_of"],
-                status=row["status"],
-                updated_at=utc_datetime(row["updated_at"], column="updated_at"),
-                team_one_id=team_one_id,
-                team_two_id=team_two_id,
+            match=_summary(row),
+            current_map=(
+                int(row["current_map"]) if row["current_map"] is not None else None
             ),
-            current_map=current_map,
         )
+
+
+def _safe_metadata(observation: RayBetMatchObservation) -> dict[str, object]:
+    return {
+        "schema": "dli_raybet_match_v2",
+        "id": observation.raybet_match_id,
+        "game_id": 151,
+        "phase": observation.phase,
+        "raybet_match_type": observation.raybet_match_type,
+        "tournament_name": observation.tournament,
+        "start_time": (
+            observation.scheduled_at.isoformat()
+            if observation.scheduled_at is not None
+            else None
+        ),
+        "round": (
+            f"bo{observation.best_of}" if observation.best_of is not None else None
+        ),
+        "status": observation.status,
+        "current_map": observation.current_map,
+        "team": [
+            {
+                "pos": 1,
+                "raybet_team_id": observation.raybet_team_one_id,
+                "team_name": observation.team_one,
+            },
+            {
+                "pos": 2,
+                "raybet_team_id": observation.raybet_team_two_id,
+                "team_name": observation.team_two,
+            },
+        ],
+    }
+
+
+def _summary(row: object) -> MatchSummary:
+    mapping = row  # SQLAlchemy RowMapping at runtime.
+    return MatchSummary(
+        raybet_match_id=str(mapping["raybet_match_id"]),  # type: ignore[index]
+        tournament=mapping["tournament"],  # type: ignore[index]
+        team_one=mapping["team_one_name"],  # type: ignore[index]
+        team_two=mapping["team_two_name"],  # type: ignore[index]
+        scheduled_at=optional_utc_datetime(
+            mapping["scheduled_at"], column="scheduled_at"  # type: ignore[index]
+        ),
+        best_of=mapping["best_of"],  # type: ignore[index]
+        status=mapping["status"],  # type: ignore[index]
+        updated_at=utc_datetime(
+            mapping["observed_at"], column="observed_at"  # type: ignore[index]
+        ),
+        raybet_team_one_id=(
+            int(mapping["raybet_team_one_id"])  # type: ignore[index]
+            if mapping["raybet_team_one_id"] is not None  # type: ignore[index]
+            else None
+        ),
+        raybet_team_two_id=(
+            int(mapping["raybet_team_two_id"])  # type: ignore[index]
+            if mapping["raybet_team_two_id"] is not None  # type: ignore[index]
+            else None
+        ),
+        phase=str(mapping["phase"]),  # type: ignore[index,arg-type]
+        snapshot_id=int(mapping["snapshot_id"]),  # type: ignore[index]
+    )
+
+
+_PROJECTION_UPSERT = text(
+    """
+    INSERT INTO raybet_matches (
+        raybet_match_id, tournament, team_one, team_two, scheduled_at, best_of,
+        status, live_url, raw_json, updated_at
+    ) VALUES (
+        :raybet_match_id, :tournament, :team_one, :team_two, :scheduled_at,
+        :best_of, :status, NULL, :raw_json, :updated_at
+    )
+    ON CONFLICT (raybet_match_id) DO UPDATE SET
+        tournament = EXCLUDED.tournament,
+        team_one = EXCLUDED.team_one,
+        team_two = EXCLUDED.team_two,
+        scheduled_at = EXCLUDED.scheduled_at,
+        best_of = EXCLUDED.best_of,
+        status = EXCLUDED.status,
+        raw_json = EXCLUDED.raw_json,
+        updated_at = EXCLUDED.updated_at
+    WHERE live_text_timestamp_utc(EXCLUDED.updated_at)
+          > live_text_timestamp_utc(raybet_matches.updated_at)
+    """
+)

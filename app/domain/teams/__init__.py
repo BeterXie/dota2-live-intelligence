@@ -1,3 +1,3 @@
-from app.domain.teams.models import Team
+from app.domain.teams.models import ProviderTeamIdentity, ProviderTeamPair, Team
 
-__all__ = ["Team"]
+__all__ = ["ProviderTeamIdentity", "ProviderTeamPair", "Team"]

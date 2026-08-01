@@ -13,6 +13,7 @@ const page = {
       scheduled_at: "2099-01-02T11:00:00Z",
       best_of: 3,
       status: "live",
+      phase: "live",
       updated_at: "2099-01-02T12:00:00Z",
       source: "raybet",
       latest_odds: {
@@ -21,6 +22,7 @@ const page = {
         period: "map_1",
         observed_at: "2099-01-02T12:00:00Z",
         source: "raybet",
+        phase: "live",
         freshness_seconds: 9,
         outcomes: [
           { side: "team_one", outcome_key: "aurora", price: 1.84, status: "open" },
@@ -37,6 +39,7 @@ const page = {
       scheduled_at: null,
       best_of: 5,
       status: "live",
+      phase: "live",
       updated_at: "2099-01-02T11:55:00Z",
       source: "raybet",
       latest_odds: null,
@@ -254,14 +257,14 @@ test("renders the error state and retries", async () => {
 test("validates and persists manual draft and game-state input", async () => {
   const slots = [
     ...[1, 2, 3, 4, 5].map((position) => ({
-      team_id: 101,
+      canonical_team_id: 101,
       side: "radiant",
       position,
       hero_id: position,
       player_id: null,
     })),
     ...[1, 2, 3, 4, 5].map((position) => ({
-      team_id: 202,
+      canonical_team_id: 202,
       side: "dire",
       position,
       hero_id: position + 5,
@@ -315,10 +318,10 @@ test("validates and persists manual draft and game-state input", async () => {
   renderApp();
 
   expect(await screen.findByRole("heading", { name: "人工阵容" })).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("textbox", { name: "天辉队伍 ID" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "天辉 Canonical 队伍 ID" }), {
     target: { value: "101" },
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "夜魇队伍 ID" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "夜魇 Canonical 队伍 ID" }), {
     target: { value: "202" },
   });
   const heroInputs = [

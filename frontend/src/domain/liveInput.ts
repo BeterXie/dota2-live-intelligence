@@ -1,7 +1,7 @@
 export type DraftSide = "radiant" | "dire";
 
 export interface DraftSlot {
-  teamId: number;
+  canonicalTeamId: number;
   side: DraftSide;
   position: number;
   heroId: number;

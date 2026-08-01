@@ -12,7 +12,9 @@ from curl_cffi import requests
 
 DEFAULT_RAYBET_BASE_URL = "https://cfinfo.365raylinks.com/v2"
 RAYBET_SITE_URL = "https://www.ray086.com/"
-LIVE_MATCH_TYPES = (3, 1, 2)
+PREMATCH_MATCH_TYPES = (3,)
+LIVE_MATCH_TYPES = (1, 2)
+OPEN_MATCH_TYPES = LIVE_MATCH_TYPES + PREMATCH_MATCH_TYPES
 
 
 class _Response(Protocol):
@@ -169,7 +171,7 @@ class RayBetClient:
         return payload, received_at.astimezone(UTC)
 
     def match_page(self, match_type: int, page: int) -> RayBetMatchPage:
-        if match_type not in LIVE_MATCH_TYPES:
+        if match_type not in OPEN_MATCH_TYPES:
             raise ValueError("unsupported RayBet match type")
         if page <= 0:
             raise ValueError("page must be positive")

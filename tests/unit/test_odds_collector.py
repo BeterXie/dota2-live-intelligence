@@ -45,7 +45,10 @@ def _result(match_id: str) -> dict[str, object]:
 
 
 class Matches:
-    def list_live_ids(self, *, as_of: datetime, limit: int) -> tuple[str, ...]:
+    def list_phase_ids(
+        self, *, phase: str, as_of: datetime, limit: int
+    ) -> tuple[str, ...]:
+        assert phase == "live"
         assert as_of.utcoffset() is not None
         assert limit == 100
         return "1001", "1002"
@@ -72,7 +75,9 @@ def test_odds_collection_isolates_matches_and_logs_no_payload(
 ) -> None:
     writer = Writer()
     with caplog.at_level(logging.INFO):
-        summary = RayBetOddsCollector(Client(), Matches(), writer).collect_once()
+        summary = RayBetOddsCollector(
+            Client(), Matches(), writer, phase="live"
+        ).collect_once()
 
     assert summary.active_matches == 2
     assert summary.complete_groups == 1
@@ -88,3 +93,4 @@ def test_odds_cli_supports_once_and_live_interval() -> None:
 
     assert arguments.once
     assert arguments.interval == 5.0
+    assert arguments.prematch_interval == 60.0

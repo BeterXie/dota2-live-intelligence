@@ -8,6 +8,7 @@ from app.domain.matches import MatchSummary, StoredMatchDetail
 from app.domain.odds import OddsGroup, OddsOutcome
 from app.domain.rosh import RoshAnalysis, RoshScoreResult
 from app.domain.streams import StreamStatus
+from app.domain.teams import ProviderTeamIdentity, ProviderTeamPair
 from app.domain.vision import VisionObservation, VisionRecognizedState
 from app.services.live_context import LiveMatchContextBuilder
 
@@ -51,6 +52,10 @@ class Readers:
                 3,
                 "live",
                 NOW - timedelta(seconds=10),
+                11,
+                22,
+                "live",
+                3,
             ),
             1,
         )
@@ -152,9 +157,27 @@ class Readers:
             NOW - timedelta(seconds=4),
         )
 
+    def latest_pair_for_raybet(
+        self,
+        raybet_team_one_id: int,
+        raybet_team_two_id: int,
+        *,
+        as_of: datetime,
+    ) -> ProviderTeamPair:
+        observed_at = NOW - timedelta(seconds=30)
+        return ProviderTeamPair(
+            ProviderTeamIdentity(
+                1, 1, raybet_team_one_id, 101, 1001, "manual", observed_at
+            ),
+            ProviderTeamIdentity(
+                2, 2, raybet_team_two_id, 202, 1002, "manual", observed_at
+            ),
+        )
+
 
 def builder(readers: Readers, *, with_rosh: bool = False) -> LiveMatchContextBuilder:
     return LiveMatchContextBuilder(
+        readers,
         readers,
         readers,
         readers,

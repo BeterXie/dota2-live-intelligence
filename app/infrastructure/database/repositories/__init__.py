@@ -5,11 +5,17 @@ from app.infrastructure.database.repositories.heroes import HeroRepository
 from app.infrastructure.database.repositories.matches import MatchRepository
 from app.infrastructure.database.repositories.odds import OddsRepository
 from app.infrastructure.database.repositories.postmatch import PostmatchRepository
+from app.infrastructure.database.repositories.prematch_odds import (
+    PrematchOddsRepository,
+)
 from app.infrastructure.database.repositories.rosh import RoshAnalysisRepository
 from app.infrastructure.database.repositories.strategy import (
     StrategyRecommendationRepository,
 )
 from app.infrastructure.database.repositories.streams import StreamRepository
+from app.infrastructure.database.repositories.team_identities import (
+    TeamIdentityRepository,
+)
 from app.infrastructure.database.repositories.teams import TeamRepository
 from app.infrastructure.database.repositories.vision import VisionObservationRepository
 
@@ -21,9 +27,11 @@ __all__ = [
     "MatchRepository",
     "OddsRepository",
     "PostmatchRepository",
+    "PrematchOddsRepository",
     "RoshAnalysisRepository",
     "StrategyRecommendationRepository",
     "StreamRepository",
+    "TeamIdentityRepository",
     "TeamRepository",
     "VisionObservationRepository",
 ]
