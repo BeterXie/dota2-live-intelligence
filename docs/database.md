@@ -63,6 +63,7 @@ Missing or incompatible requirements are reported as stable JSON check codes by 
 - `DraftRepository` appends ten rows per version under a transaction-level advisory lock. A lock operation creates a subsequent locked version; existing draft rows are never updated.
 - `GameStateRepository` appends manual corrections to `live_game_snapshots` and selects causally at `as_of`, with `manual_correction` taking authority over Vision rows. Manual rows use confidence `1.0`, a null screenshot path, and a derived radiant-minus-dire net-worth lead.
 - `VisionObservationRepository` writes normalized observations idempotently. Reusing a match/map/capture time with different normalized content fails instead of mutating the original row.
+- `DraftRepository.latest_locked`, `GameStateRepository.latest_manual`, and `VisionObservationRepository.latest_accepted` provide the causal authority reads used by `LiveMatchContextBuilder`.
 - Narrow repositories for `matches`, `teams`, and `heroes` exist for the current migration foundation; they are not exposed as standalone API routes in this slice.
 - `MatchRepository.upsert_observation` writes normalized match-list observations without allowing an older receipt time to replace newer state.
 - `OddsRepository.insert_complete_group` atomically writes supported complete outcome groups and treats an exact observation retry as unchanged.

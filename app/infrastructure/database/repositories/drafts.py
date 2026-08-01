@@ -118,6 +118,21 @@ class DraftRepository:
     def latest(
         self, match_id: str, map_number: int, *, as_of: datetime
     ) -> DraftVersion | None:
+        return self._latest(match_id, map_number, as_of=as_of, locked_only=False)
+
+    def latest_locked(
+        self, match_id: str, map_number: int, *, as_of: datetime
+    ) -> DraftVersion | None:
+        return self._latest(match_id, map_number, as_of=as_of, locked_only=True)
+
+    def _latest(
+        self,
+        match_id: str,
+        map_number: int,
+        *,
+        as_of: datetime,
+        locked_only: bool,
+    ) -> DraftVersion | None:
         version_statement = text(
             """
             SELECT version
@@ -125,6 +140,7 @@ class DraftRepository:
             WHERE raybet_match_id = :match_id
               AND map_number = :map_number
               AND live_text_timestamp_utc(created_at) <= :as_of
+              AND (:locked_only = false OR is_locked = 1)
             GROUP BY version
             HAVING COUNT(*) = 10
             ORDER BY version DESC
@@ -153,7 +169,12 @@ class DraftRepository:
         with self._session_factory() as session:
             version = session.execute(
                 version_statement,
-                {"match_id": match_id, "map_number": map_number, "as_of": as_of},
+                {
+                    "match_id": match_id,
+                    "map_number": map_number,
+                    "as_of": as_of,
+                    "locked_only": locked_only,
+                },
             ).scalar_one_or_none()
             if version is None:
                 return None

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -36,6 +36,7 @@ from app.infrastructure.database.repositories import (
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
+from app.services.live_context import LiveMatchContextBuilder
 from app.services.vision_observations import VisionObservationService
 from app.settings import require_database_url
 
@@ -591,6 +592,139 @@ def test_vision_observation_acceptance_is_safe_idempotent_and_append_only(
                 )
         finally:
             transaction.rollback()
+
+
+@pytest.mark.postgres
+def test_live_context_replays_locked_accepted_inputs_with_manual_authority(
+    adopted_engine: Engine,
+) -> None:
+    factory = create_session_factory(adopted_engine)
+    matches = MatchRepository(factory)
+    odds = OddsRepository(factory)
+    streams = StreamRepository(factory)
+    drafts = DraftRepository(factory)
+    game_states = GameStateRepository(factory)
+    vision = VisionObservationRepository(factory)
+    vision_service = VisionObservationService(vision)
+    game_state_service = GameStateService(game_states)
+    base = datetime(2026, 8, 1, 16, tzinfo=UTC)
+    matches.upsert_observation(
+        RayBetMatchObservation(
+            "context-match",
+            "League",
+            "Radiant",
+            "Dire",
+            1,
+            2,
+            base - timedelta(hours=1),
+            3,
+            "2",
+            1,
+            base,
+        )
+    )
+    odds.insert_complete_group(
+        CollectedOddsGroup(
+            "context-match",
+            "context-group",
+            "map_winner",
+            "map_1",
+            base + timedelta(seconds=10),
+            (
+                CollectedOddsOutcome(
+                    "context-one", "team_one", None, "one", 1.8, "open", base
+                ),
+                CollectedOddsOutcome(
+                    "context-two", "team_two", None, "two", 2.1, "open", base
+                ),
+            ),
+        )
+    )
+    streams.record(
+        StreamStatus(
+            "context-match", True, "raybet", base + timedelta(seconds=11)
+        )
+    )
+    slots = tuple(
+        DraftSlot(
+            1 if side == "radiant" else 2,
+            side,
+            position,
+            hero_id,
+        )
+        for hero_id, (side, position) in enumerate(
+            (
+                *(("radiant", value) for value in range(1, 6)),
+                *(("dire", value) for value in range(1, 6)),
+            ),
+            start=1,
+        )
+    )
+    draft_service = DraftService(drafts)
+    draft_service.save_draft(
+        "context-match",
+        1,
+        slots=slots,
+        actor="operator",
+        created_at=base + timedelta(seconds=12),
+    )
+    draft_service.lock(
+        "context-match",
+        1,
+        actor="operator",
+        created_at=base + timedelta(seconds=13),
+    )
+    vision_service.observe(
+        "context-match",
+        1,
+        recognized=VisionRecognizedState(
+            600, 20_000, 18_500, 10, 7, False, 0.95
+        ),
+        frame_sha256="c" * 64,
+        captured_at=base + timedelta(seconds=14),
+    )
+    vision_service.observe(
+        "context-match",
+        1,
+        recognized=VisionRecognizedState(
+            605, 20_100, 18_600, 10, 7, False, 0.7
+        ),
+        frame_sha256="d" * 64,
+        captured_at=base + timedelta(seconds=16),
+    )
+    game_state_service.correct(
+        "context-match",
+        1,
+        game_time_seconds=610,
+        radiant_networth=20_200,
+        dire_networth=18_700,
+        radiant_kills=11,
+        dire_kills=7,
+        actor="operator",
+        captured_at=base + timedelta(seconds=20),
+    )
+    builder = LiveMatchContextBuilder(
+        matches, odds, drafts, game_states, vision, streams
+    )
+
+    before_manual = builder.build(
+        "context-match", 1, as_of=base + timedelta(seconds=17)
+    )
+    after_manual = builder.build(
+        "context-match", 1, as_of=base + timedelta(seconds=21)
+    )
+
+    assert before_manual.game_state is not None
+    assert before_manual.game_state.source == "vision"
+    assert before_manual.game_state.captured_at == base + timedelta(seconds=14)
+    assert before_manual.draft is not None and before_manual.draft.is_locked
+    assert before_manual.readiness.blockers == ("rosh.analysis_missing",)
+    assert after_manual.game_state is not None
+    assert after_manual.game_state.source == "manual_correction"
+    assert all(
+        reference.observed_at <= after_manual.as_of
+        for reference in after_manual.input_references
+    )
 
 
 @pytest.mark.postgres

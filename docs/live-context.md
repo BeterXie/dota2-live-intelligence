@@ -1,6 +1,6 @@
-# Current causal-read boundary
+# LiveMatchContext causal-read boundary
 
-The full immutable `LiveMatchContext` described by the migration plan is not implemented in this slice. Causal draft and dynamic game-state reads and a Vision V2 acceptance boundary now exist, but there is no R.O.S.H. or strategy context builder yet. Safe stream status is available, while the signed capability stays process-local.
+The first immutable `LiveMatchContext` is implemented as an internal application service. It does not call external services and is not yet exposed as a public API. R.O.S.H. remains absent, so strategy readiness is intentionally blocked.
 
 The current match-list application service establishes the first causal boundary:
 
@@ -28,6 +28,18 @@ The latest manual draft endpoint is also causal: it selects only complete ten-sl
 
 The game-state endpoint selects only legacy snapshots captured at or before `as_of`. A manual correction has authority over legacy Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history.
 
-New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted observations may enter the future context builder. The V2 contract adds optional pause state and digest-only frame evidence. Capture/recognition wiring and the causal merge with manual corrections are the next slice.
+New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted observations enter the context builder. The V2 contract adds optional pause state and digest-only frame evidence.
+
+`LiveMatchContextBuilder.build(match_id, map_number, as_of)` now:
+
+1. captures or validates one UTC-aware `as_of`;
+2. reads the match and the selected map's latest complete odds group at that boundary;
+3. selects only the latest complete locked draft at that boundary;
+4. selects a manual correction when available, otherwise the latest accepted Vision V2 observation; display-only Vision never enters the context;
+5. reads safe stream availability without resolving or serializing a capability;
+6. applies 120-second odds/stream freshness and 30-second game-state freshness;
+7. returns stable blockers plus deterministic record/time references for every selected input.
+
+R.O.S.H. currently contributes `rosh.analysis_missing`, keeping strategy readiness blocked. Phase 4 will replace that blocker only when an analysis for the selected locked draft version exists.
 
 When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.
