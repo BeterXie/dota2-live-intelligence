@@ -1,6 +1,6 @@
 # LiveMatchContext causal-read boundary
 
-The first immutable `LiveMatchContext` is implemented as an internal application service. It does not call external services and is not yet exposed as a public API. R.O.S.H. remains absent, so strategy readiness is intentionally blocked.
+The first immutable `LiveMatchContext` is implemented as an internal application service. It does not call external services and is not yet exposed as a public API. R.O.S.H. readiness is satisfied only by a persisted causal analysis for the selected locked draft version.
 
 The current match-list application service establishes the first causal boundary:
 
@@ -42,4 +42,4 @@ New Vision observations are classified at a fixed `0.9` confidence boundary. Acc
 
 R.O.S.H. contributes `rosh.analysis_missing` until a causal analysis for the selected locked draft version exists. When such an analysis is provided to the builder, its record/time reference is included and the R.O.S.H. readiness becomes ready. Strategy readiness still depends on every other blocker being clear.
 
-When the full context builder is added, it must keep this explicit `as_of` boundary and incorporate only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. That later contract is not presented by the current API.
+The current builder keeps this explicit `as_of` boundary and incorporates only the latest causally valid locked draft, accepted game state, matching R.O.S.H. analysis, and safe stream status. It remains an internal strategy input contract rather than a public aggregate API.

@@ -23,13 +23,14 @@ This repository is the new independent `dota2-live-intelligence` project. The le
 - first causal `LiveMatchContextBuilder` with complete fresh odds, locked draft selection, manual-over-accepted-Vision authority, safe stream status, stable blockers, and replayable input references.
 - Vision exact-or-bucket economy evidence contract that retains verified legacy advantage buckets as display-only without inventing team totals.
 - Phase 4 R.O.S.H. V2 domain/service/repository foundation with signed relative scores, source timing, evidence hashes, locked-draft identity, causal reads, and append-only persistence.
+- selective STRATZ R.O.S.H. transport and verified lineup scoring with safe retry/error boundaries, pure fallback unless player coverage is 10/10, and loopback-only read/run APIs.
 
 The collectors are implemented and verified but do not authorize concurrent legacy/new writers. Cutover remains an operational action outside normal feature development.
 
 ## Not implemented
 
 - Vision capture and HUD recognition worker wiring;
-- STRATZ R.O.S.H. transport/scoring and operator API/UI;
+- R.O.S.H. operator UI;
 - strategy rules, recommendations, and persistence;
 - post-match ingestion and evaluation;
 - replay and health UI;
@@ -46,4 +47,4 @@ See [database adoption](database.md) for the exact current preflight contract.
 
 ## Next direct action
 
-Finish phase 3 by wiring Vision capture/HUD recognition to the accepted observation boundary. Then begin phase 4 R.O.S.H. analysis against locked drafts.
+Finish phase 3 by wiring Vision capture/HUD recognition to the accepted observation boundary. Then complete phase 4 with deterministic strategy rules, recommendation persistence, and the strategy workspace.

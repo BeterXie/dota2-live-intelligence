@@ -2,7 +2,7 @@
 
 `dota2-live-intelligence` is the new operator-facing system for Dota 2 live data and explainable decision support. This repository is a clean migration target, not a copy of the retired offline prediction, event-intelligence, shadow-order, settlement, notification, or governance systems. It never exposes a real-money betting endpoint.
 
-The current implementation completes stage 2 and begins stage 3: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map detail APIs, append-only manual draft and game-state inputs, and a React workspace for match/map selection and manual live input. No strategy or order path is invoked.
+The current implementation completes stage 2, establishes most stage 3 persistence/context boundaries, and begins stage 4: standalone RayBet match/live-odds collectors, a process-local stream resolver, causal match/map APIs, append-only manual/Vision inputs, STRATZ-backed R.O.S.H. analysis, and a React workspace for match/map selection and manual live input. No strategy or order path is invoked.
 
 ## Runtime authority and safety
 
@@ -73,6 +73,8 @@ POST /api/matches/{match_id}/maps/{map_number}/draft
 POST /api/matches/{match_id}/maps/{map_number}/draft/lock
 GET /api/matches/{match_id}/maps/{map_number}/game-state?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/game-state/corrections
+GET /api/matches/{match_id}/maps/{map_number}/rosh?as_of=<UTC timestamp>
+POST /api/matches/{match_id}/maps/{map_number}/rosh/run
 ```
 
 These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
@@ -108,6 +110,8 @@ The reused tables retain their legacy text-column contract. `raybet_matches.raw_
 Manual draft writes are loopback-only. Saving validates exactly ten globally unique heroes, positions 1–5 per side, one distinct team per side, and unique non-null players. Every save appends a new version; locking appends a locked copy and never updates the draft it supersedes.
 
 Manual game-state correction writes are also loopback-only and append to the reused `live_game_snapshots` contract. They record non-negative clock, economy, optional kills, derived net-worth lead, source `manual_correction`, confidence `1.0`, no screenshot path, and an operator label. Causal reads return the authoritative manual correction when one exists at `as_of`; no row is updated or deleted.
+
+R.O.S.H. runs are loopback-only and require the latest manual draft to be locked. The STRATZ client performs the three verified lineup requests with bounded 429/5xx retry, uses player adjustment only with 10/10 player-stat coverage, and persists only normalized scores, timing, factors, and SHA-256 evidence references. Missing `STRATZ_API_TOKEN` blocks new runs without blocking causal reads of existing analyses. No token, authorization header, GraphQL payload, probability, stake, or order is persisted or returned.
 
 The selected-map workspace exposes both manual inputs. Draft positions are fixed at 1–5 per side, duplicate heroes and non-null players are rejected before submission, and locked versions are visually distinct. The game-state editor appends clock, economy, and optional kills and labels the resulting manual/Vision source and confidence. Numeric IDs remain explicit until authoritative team, hero, and player lookup endpoints are added.
 
@@ -145,7 +149,7 @@ if ($LASTEXITCODE -ne 0) { throw "backend tests failed with exit code $LASTEXITC
 The `postgres-integration` Compose profile provides only a disposable PostgreSQL management connection for integration tests; it is not a replacement runtime database:
 
 ```powershell
-docker compose --profile integration up -d postgres-integration
+docker compose --profile integration up -d --wait postgres-integration
 if ($LASTEXITCODE -ne 0) { throw "integration PostgreSQL startup failed with exit code $LASTEXITCODE" }
 
 $env:DATABASE_URL = 'postgresql+psycopg://dli_test:dli_test@localhost:55432/dli_test'
@@ -173,7 +177,7 @@ GitHub Actions runs the same backend quality checks, PostgreSQL integration test
 ## Current limitations
 
 - The accepted/display-only Vision persistence boundary supports exact totals or diagnostic-only advantage buckets, but frame capture and recognition workers are not wired yet. There is no strategy worker or post-match worker.
-- The R.O.S.H. V2 persistence/service foundation exists, but STRATZ scoring transport and R.O.S.H. routes/UI remain absent. Strategy, replay, and component-health routes are absent.
+- STRATZ R.O.S.H. transport, scoring, persistence, and causal read/run routes exist, but R.O.S.H. UI remains absent. Strategy, replay, and component-health routes are absent.
 - The React UI supports live-match/map switching, odds/stream readiness, draft version/locking, and dynamic game-state correction. Lookup-backed hero/player selectors are not implemented yet, so the current focused operator form accepts validated IDs.
 - The first causal `LiveMatchContextBuilder` is implemented. R.O.S.H. context, strategy engine, recommendation persistence, and post-match evaluation are not implemented.
 - `docker-compose.yml` provides an integration-test database only; the API and frontend do not yet have container images.

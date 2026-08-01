@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from typing import Literal
 
 
@@ -38,6 +39,17 @@ class RoshScoreResult:
             raise ValueError("rosh.formula_version_required")
         if not 0 <= self.player_coverage_count <= 10:
             raise ValueError("rosh.player_coverage_invalid")
+        if self.scoring_mode == "player_adjusted" and self.player_coverage_count != 10:
+            raise ValueError("rosh.player_adjustment_full_coverage_required")
+        if any(
+            value is not None and not isfinite(value)
+            for value in (
+                self.relative_advantage_score,
+                self.radiant_score,
+                self.dire_score,
+            )
+        ):
+            raise ValueError("rosh.score_invalid")
         if self.source_observed_at.utcoffset() is None:
             raise ValueError("source_observed_at must be timezone-aware")
         if not _valid_digest(self.evidence_hash):

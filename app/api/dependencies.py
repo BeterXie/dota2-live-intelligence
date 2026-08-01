@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
 from app.services.matches import MatchService
+from app.services.rosh import RoshAnalysisService
 
 
 def get_match_service(request: Request) -> MatchService:
@@ -29,6 +30,13 @@ def get_game_state_service(request: Request) -> GameStateService:
     if configured is None:
         raise RuntimeError("game state service was not initialized")
     return cast(GameStateService, configured)
+
+
+def get_rosh_service(request: Request) -> RoshAnalysisService:
+    configured = getattr(request.app.state, "rosh_service", None)
+    if configured is None:
+        raise RuntimeError("R.O.S.H. service was not initialized")
+    return cast(RoshAnalysisService, configured)
 
 
 def require_loopback(request: Request) -> None:

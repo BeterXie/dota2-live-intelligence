@@ -54,6 +54,9 @@ def upgrade() -> None:
         sa.CheckConstraint("confidence BETWEEN 0 AND 1"),
         sa.CheckConstraint("scoring_mode IN ('pure', 'player_adjusted')"),
         sa.CheckConstraint("player_coverage_count BETWEEN 0 AND 10"),
+        sa.CheckConstraint(
+            "scoring_mode <> 'player_adjusted' OR player_coverage_count = 10"
+        ),
         sa.CheckConstraint("evidence_hash ~ '^[0-9a-f]{64}$'"),
         sa.CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'"),
         sa.UniqueConstraint(

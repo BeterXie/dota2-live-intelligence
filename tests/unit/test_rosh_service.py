@@ -76,3 +76,26 @@ def test_unlocked_draft_is_rejected_before_client_call() -> None:
         RoshAnalysisService(Client(), Repository()).run(
             locked_draft(locked=False), analyzed_at=NOW
         )
+
+
+def test_player_adjustment_requires_full_coverage() -> None:
+    with pytest.raises(
+        ValueError, match=r"rosh\.player_adjustment_full_coverage_required"
+    ):
+        RoshScoreResult(
+            1.0,
+            None,
+            None,
+            "radiant",
+            0.8,
+            "player_adjusted",
+            9,
+            1,
+            1,
+            NOW,
+            (),
+            (),
+            "formula",
+            "b" * 64,
+            "a" * 64,
+        )
