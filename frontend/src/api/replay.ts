@@ -1,4 +1,4 @@
-import type { ReplayDetail } from "../domain/replay";
+import type { ReplayDetail, ReplayResult } from "../domain/replay";
 
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -26,17 +26,7 @@ export function parseReplay(value: unknown): ReplayDetail {
   const result = record(root.result);
   if (!Array.isArray(root.recommendations)) throw new Error("API_RESPONSE_INVALID:recommendations");
   return {
-    result: {
-      resultId: number(result.result_id),
-      matchId: String(result.match_id),
-      mapNumber: number(result.map_number),
-      dotaMatchId: number(result.dota_match_id),
-      winnerSide: side(result.winner_side),
-      durationSeconds: result.duration_seconds === null ? null : number(result.duration_seconds),
-      radiantKills: result.radiant_kills === null ? null : number(result.radiant_kills),
-      direKills: result.dire_kills === null ? null : number(result.dire_kills),
-      observedAt: String(result.observed_at),
-    },
+    result: parseReplayResult(result),
     recommendations: root.recommendations.map((raw) => {
       const item = record(raw);
       const evaluation = item.evaluation === null ? null : record(item.evaluation);
@@ -57,6 +47,32 @@ export function parseReplay(value: unknown): ReplayDetail {
       };
     }),
   };
+}
+
+export function parseReplayResult(value: unknown): ReplayResult {
+  const result = record(value);
+  return {
+    resultId: number(result.result_id),
+    matchId: String(result.match_id),
+    mapNumber: number(result.map_number),
+    dotaMatchId: number(result.dota_match_id),
+    winnerSide: side(result.winner_side),
+    durationSeconds: result.duration_seconds === null ? null : number(result.duration_seconds),
+    radiantKills: result.radiant_kills === null ? null : number(result.radiant_kills),
+    direKills: result.dire_kills === null ? null : number(result.dire_kills),
+    observedAt: String(result.observed_at),
+  };
+}
+
+export async function fetchReplays(signal?: AbortSignal): Promise<ReplayResult[]> {
+  const response = await fetch("/api/replay?limit=50&offset=0", {
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`API_REQUEST_FAILED:${response.status}`);
+  const value: unknown = await response.json();
+  if (!Array.isArray(value)) throw new Error("API_RESPONSE_INVALID:replay_list");
+  return value.map(parseReplayResult);
 }
 
 export async function fetchReplay(matchId: string, mapNumber: number, signal?: AbortSignal): Promise<ReplayDetail | null> {

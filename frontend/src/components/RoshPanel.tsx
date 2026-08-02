@@ -28,7 +28,7 @@ export function RoshPanel({
         <div className="strategy-state"><Spinner size="tiny" />读取分析</div>
       ) : analysis ? (
         <div className="rosh-content">
-          <strong>{SIDE[analysis.advantageSide]} · {analysis.relativeAdvantageScore?.toFixed(1) ?? "—"}</strong>
+          <strong>{SIDE[analysis.advantageSide]} · {analysis.relativeAdvantageScore?.toFixed(1) ?? "缺失"}</strong>
           <small>{analysis.scoringMode === "player_adjusted" ? "玩家修正" : "纯阵容"} · 玩家覆盖 {analysis.playerCoverageCount}/10 · 置信度 {Math.round(analysis.confidence * 100)}%</small>
           <ul>{analysis.factors.slice(0, 3).map((factor) => <li key={factor}>{factor}</li>)}</ul>
         </div>

@@ -26,6 +26,8 @@ Current exclusions are intentional:
 
 The latest manual draft endpoint is also causal: it selects only complete ten-slot versions created at or before `as_of`. Drafts remain separate from match detail until the phase 3 context builder applies the locked-version authority rule.
 
+The operator draft-context endpoint uses the same boundary. It reads RayBet team IDs from the latest match-state snapshot, resolves them through `team_identity_mappings_v2`, and then selects only completed historical rosters whose match start and fetch time do not exceed `as_of`. Optional legacy role/name facts are also time-bounded. Missing identities return `draft_context.team_identity_missing`; the UI does not expose a manual Provider ID field or guess across namespaces. Player positions from explicit historical assignments retain their confidence/source, while a missing or conflicting assignment is visibly labeled `roster_order`.
+
 The game-state endpoint selects only legacy snapshots captured at or before `as_of`. A manual correction has authority over legacy Vision observations within that causal window, even when a later Vision row exists. Manual corrections append a new source-labeled row with confidence `1.0`; they do not overwrite Vision history.
 
 New Vision observations are classified at a fixed `0.9` confidence boundary. Accepted and display-only observations are both retained for diagnostics, but only accepted exact-total observations enter the context builder. The worker currently recognizes clock, optional kills, and an economy advantage bucket from two compatible non-replay frames; bucket-only evidence is always display-only. Pause remains unavailable rather than being guessed from a repeated clock. Frame evidence is a content SHA-256 only.

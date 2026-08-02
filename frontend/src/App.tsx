@@ -1,11 +1,15 @@
 import { Button } from "@fluentui/react-components";
 import { ArrowClockwise } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { AppHeader } from "./components/AppHeader";
+import { AppHeader, type AppSection } from "./components/AppHeader";
+import { HealthWorkspace } from "./components/HealthWorkspace";
 import { MatchListEmpty, MatchListError, MatchListLoading } from "./components/MatchCollectionState";
 import { MatchDetailShell } from "./components/MatchDetailShell";
 import { HealthStrip } from "./components/HealthStrip";
 import { MatchList } from "./components/MatchList";
+import { PrematchWorkspace } from "./components/PrematchWorkspace";
+import { ReplayWorkspace } from "./components/ReplayWorkspace";
+import { StrategyHistoryWorkspace } from "./components/StrategyHistoryWorkspace";
 import { useLiveMatches } from "./hooks/useLiveMatches";
 import { useHealth } from "./hooks/useHealth";
 import { useLiveInput } from "./hooks/useLiveInput";
@@ -27,7 +31,8 @@ function formatAsOf(value: string): string {
 
 export default function App() {
   const { state, refresh } = useLiveMatches();
-  const health = useHealth(state.kind === "ready");
+  const health = useHealth(true);
+  const [selectedSection, setSelectedSection] = useState<AppSection>("live");
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedMap, setSelectedMap] = useState<number | null>(null);
 
@@ -76,8 +81,14 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <AppHeader />
-      <div className="page-frame">
+      <AppHeader selected={selectedSection} onSelect={setSelectedSection} />
+      {selectedSection === "prematch" ? <PrematchWorkspace /> : null}
+      {selectedSection === "replay" ? <ReplayWorkspace /> : null}
+      {selectedSection === "strategy" ? <StrategyHistoryWorkspace /> : null}
+      {selectedSection === "health" ? (
+        <HealthWorkspace state={health.state} onRefresh={health.refresh} />
+      ) : null}
+      {selectedSection === "live" ? <div className="page-frame">
         <aside className="match-rail" aria-labelledby="live-matches-heading">
           <div className="rail-heading">
             <span>
@@ -109,7 +120,7 @@ export default function App() {
               </footer>
             </>
           )}
-          <HealthStrip state={health} />
+          <HealthStrip state={health.state} />
         </aside>
         <section className="detail-area" aria-live="polite">
           {detailState.kind === "ready" ? (
@@ -131,7 +142,7 @@ export default function App() {
             </div>
           )}
         </section>
-      </div>
+      </div> : null}
     </div>
   );
 }

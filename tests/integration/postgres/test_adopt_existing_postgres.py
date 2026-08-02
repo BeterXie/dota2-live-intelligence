@@ -38,6 +38,7 @@ from app.infrastructure.database.repositories import (
     PostmatchRepository,
     PrematchOddsRepository,
     RoshAnalysisRepository,
+    RosterRepository,
     StrategyRecommendationRepository,
     StreamRepository,
     TeamIdentityRepository,
@@ -45,6 +46,7 @@ from app.infrastructure.database.repositories import (
     VisionObservationRepository,
 )
 from app.infrastructure.database.schema_preflight import DLI_REVISION, run_preflight
+from app.services.draft_context import DraftContextService
 from app.services.drafts import DraftService
 from app.services.game_states import GameStateService
 from app.services.live_context import LiveMatchContextBuilder
@@ -142,8 +144,11 @@ def _create_legacy_contract(engine: Engine) -> None:
         CREATE TABLE match_players (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             match_id bigint,
+            account_id bigint,
+            player_slot integer,
             hero_id bigint,
-            is_radiant boolean
+            is_radiant boolean,
+            team_id bigint
         )
         """,
         """
@@ -166,7 +171,8 @@ def _create_legacy_contract(engine: Engine) -> None:
             localized_name text,
             primary_attr text,
             attack_type text,
-            roles text
+            roles text,
+            hero_key text
         )
         """,
         """
@@ -252,6 +258,21 @@ def _create_legacy_contract(engine: Engine) -> None:
         )
         """,
         """
+        CREATE TABLE strict_live_map_mappings (
+            mapping_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            raybet_match_id text NOT NULL,
+            team_one_id bigint NOT NULL,
+            team_two_id bigint NOT NULL,
+            canonical_team_one_id bigint NOT NULL,
+            canonical_team_two_id bigint NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE strict_live_map_mapping_invalidations (
+            mapping_id bigint PRIMARY KEY
+        )
+        """,
+        """
         CREATE FUNCTION reject_live_match_input_mutation()
         RETURNS trigger AS $$
         BEGIN
@@ -281,7 +302,7 @@ def _create_legacy_contract(engine: Engine) -> None:
             text(
                 """
                 INSERT INTO teams (team_id, name, tag)
-                VALUES (1, 'Radiant', 'RAD')
+                VALUES (1, 'Radiant', 'RAD'), (2, 'Dire', 'DIRE')
                 """
             )
         )
@@ -289,8 +310,11 @@ def _create_legacy_contract(engine: Engine) -> None:
             text(
                 """
                 INSERT INTO heroes (
-                    hero_id, localized_name, primary_attr, attack_type, roles
-                ) VALUES (1, 'Anti-Mage', 'agi', 'Melee', 'Carry,Escape')
+                    hero_id, localized_name, primary_attr, attack_type, roles,
+                    hero_key
+                ) VALUES (
+                    1, 'Anti-Mage', 'agi', 'Melee', 'Carry,Escape', 'antimage'
+                )
                 """
             )
         )
@@ -302,9 +326,37 @@ def _create_legacy_contract(engine: Engine) -> None:
                     scheduled_at, best_of, status, raw_json, updated_at
                 ) VALUES (
                     'match-1', 'The International', 'Radiant', 'Dire',
-                    '2026-08-01T13:00:00Z', 3, '2', '{}',
+                    '2026-08-01T13:00:00Z', 3, '2', :raw_json,
                     '2026-08-01T12:00:00Z'
                 )
+                """
+            ),
+            {
+                "raw_json": json.dumps(
+                    {
+                        "team": [
+                            {
+                                "pos": 1,
+                                "team_id": 5001,
+                                "team_name": "Radiant",
+                            },
+                            {
+                                "pos": 2,
+                                "team_id": 5002,
+                                "team_name": "Dire",
+                            },
+                        ]
+                    }
+                )
+            },
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO strict_live_map_mappings (
+                    raybet_match_id, team_one_id, team_two_id,
+                    canonical_team_one_id, canonical_team_two_id
+                ) VALUES ('match-1', 5001, 5002, 1, 2)
                 """
             )
         )
@@ -343,9 +395,31 @@ def test_adoption_uses_independent_version_table_without_mutating_legacy(
         dli_revision = connection.execute(
             text("SELECT version_num FROM dli_alembic_version")
         ).scalar_one()
+        provider_ids = connection.execute(
+            text(
+                """
+                SELECT raybet_team_one_id, raybet_team_two_id
+                FROM match_state_snapshots_v2
+                WHERE raybet_match_id = 'match-1'
+                ORDER BY observed_at DESC, snapshot_id DESC LIMIT 1
+                """
+            )
+        ).one()
+        mapped_teams = connection.execute(
+            text(
+                """
+                SELECT raybet_team_id, canonical_team_id
+                FROM team_identity_mappings_v2
+                WHERE raybet_team_id IN (5001, 5002)
+                ORDER BY raybet_team_id
+                """
+            )
+        ).all()
 
     assert legacy_revision == "20260801_0020"
     assert dli_revision == DLI_REVISION
+    assert tuple(provider_ids) == (5001, 5002)
+    assert [tuple(row) for row in mapped_teams] == [(5001, 1), (5002, 2)]
     report = run_preflight(adopted_engine)
     assert report.ready, report.to_dict()
 
@@ -608,6 +682,202 @@ def test_provider_team_identity_mapping_is_explicit_and_causal(
     assert before.team_one.stratz_team_id == 19101
     assert after.team_one.opendota_team_id == 9111
     assert after.team_two.raybet_team_id == 202
+
+
+@pytest.mark.postgres
+def test_draft_context_reuses_positioned_roster_without_future_data(
+    adopted_engine: Engine,
+) -> None:
+    factory = create_session_factory(adopted_engine)
+    base = datetime(2026, 8, 1, 15, tzinfo=UTC)
+    with adopted_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO teams (team_id, name, tag)
+                VALUES (8301, 'Roster Alpha', 'RA'),
+                       (8302, 'Roster Beta', 'RB')
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE player_role_assignments (
+                    assignment_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    match_id bigint NOT NULL,
+                    account_id bigint,
+                    purpose text NOT NULL,
+                    position integer,
+                    assignment_source text NOT NULL,
+                    confidence double precision NOT NULL,
+                    input_cutoff text NOT NULL,
+                    created_at text NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE player_map_facts (
+                    fact_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    account_id bigint,
+                    facts_json text NOT NULL,
+                    created_at text NOT NULL
+                )
+                """
+            )
+        )
+        historical_at = base - timedelta(days=1)
+        connection.execute(
+            text(
+                """
+                INSERT INTO matches (
+                    match_id, radiant_team_id, dire_team_id, start_time,
+                    fetched_at
+                ) VALUES
+                    (73001, 8301, 9001, :start_time, :fetched_at),
+                    (73002, 9002, 8302, :start_time, :fetched_at),
+                    (73003, 8301, 9003, :future_start, :future_fetched_at)
+                """
+            ),
+            {
+                "start_time": int(historical_at.timestamp()),
+                "fetched_at": historical_at + timedelta(hours=1),
+                "future_start": int((base - timedelta(hours=1)).timestamp()),
+                "future_fetched_at": base + timedelta(hours=1),
+            },
+        )
+        roster_rows = [
+            {
+                "match_id": 73001,
+                "account_id": 83100 + position,
+                "player_slot": position - 1,
+                "team_id": 8301,
+            }
+            for position in range(1, 6)
+        ] + [
+            {
+                "match_id": 73002,
+                "account_id": 83200 + position,
+                "player_slot": 127 + position,
+                "team_id": 8302,
+            }
+            for position in range(1, 6)
+        ] + [
+            {
+                "match_id": 73003,
+                "account_id": 83900 + position,
+                "player_slot": position - 1,
+                "team_id": 8301,
+            }
+            for position in range(1, 6)
+        ]
+        connection.execute(
+            text(
+                """
+                INSERT INTO match_players (
+                    match_id, account_id, player_slot, team_id, is_radiant
+                ) VALUES (
+                    :match_id, :account_id, :player_slot, :team_id,
+                    :is_radiant
+                )
+                """
+            ),
+            [
+                {
+                    **row,
+                    "is_radiant": int(row["player_slot"]) < 128,
+                }
+                for row in roster_rows
+            ],
+        )
+        visible_players = [
+            row for row in roster_rows if int(row["match_id"]) != 73003
+        ]
+        connection.execute(
+            text(
+                """
+                INSERT INTO player_role_assignments (
+                    match_id, account_id, purpose, position,
+                    assignment_source, confidence, input_cutoff, created_at
+                ) VALUES (
+                    :match_id, :account_id, 'expected_position', :position,
+                    'historical_pattern', 0.9, :input_cutoff, :created_at
+                )
+                """
+            ),
+            [
+                {
+                    "match_id": row["match_id"],
+                    "account_id": row["account_id"],
+                    "position": index % 5 + 1,
+                    "input_cutoff": historical_at.isoformat(),
+                    "created_at": (historical_at + timedelta(hours=2)).isoformat(),
+                }
+                for index, row in enumerate(visible_players)
+            ],
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO player_map_facts (
+                    account_id, facts_json, created_at
+                ) VALUES (:account_id, :facts_json, :created_at)
+                """
+            ),
+            [
+                {
+                    "account_id": row["account_id"],
+                    "facts_json": json.dumps(
+                        {"name": f"Player {row['account_id']}"}
+                    ),
+                    "created_at": historical_at.isoformat(),
+                }
+                for row in visible_players
+            ],
+        )
+    MatchRepository(factory).upsert_observation(
+        RayBetMatchObservation(
+            "draft-context-match",
+            "Roster Cup",
+            "Roster Alpha",
+            "Roster Beta",
+            831,
+            832,
+            base,
+            3,
+            "2",
+            1,
+            "live",
+            2,
+            base,
+        )
+    )
+    identities = TeamIdentityRepository(factory)
+    identities.record(
+        ProviderTeamIdentity(None, 8301, 831, None, None, "manual", base),
+        created_by="operator",
+    )
+    identities.record(
+        ProviderTeamIdentity(None, 8302, 832, None, None, "manual", base),
+        created_by="operator",
+    )
+
+    context = DraftContextService(
+        MatchRepository(factory),
+        identities,
+        RosterRepository(factory),
+        HeroRepository(factory),
+    ).prepare("draft-context-match", as_of=base + timedelta(minutes=1))
+
+    assert context.status == "ready"
+    assert [team.canonical_team_id for team in context.teams] == [8301, 8302]
+    assert context.teams[0].roster_match_id == 73001
+    assert [player.position for player in context.teams[0].players] == [1, 2, 3, 4, 5]
+    assert context.teams[0].players[0].player_name == "Player 83101"
+    assert all(player.player_id < 83900 for player in context.teams[0].players)
 
 
 @pytest.mark.postgres
@@ -1170,6 +1440,12 @@ def test_strategy_recommendation_is_idempotent_causal_and_append_only(
     assert repository.history("strategy-match", 1, as_of=decided_at, limit=10) == (
         saved,
     )
+    assert repository.list_history(
+        as_of=decided_at - timedelta(seconds=1), limit=10, offset=0
+    ) == ()
+    assert repository.list_history(
+        as_of=decided_at, limit=10, offset=0
+    ) == (saved,)
     with adopted_engine.connect() as connection:
         row = (
             connection.execute(

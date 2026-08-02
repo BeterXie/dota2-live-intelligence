@@ -25,6 +25,7 @@ from app.infrastructure.raybet import (
     RayBetMatchPage,
     normalize_match,
 )
+from app.infrastructure.raybet.matches import DOTA2_GAME_ID
 from app.settings import SettingsError
 from workers.health import WorkerHealthReporter, WorkerLease
 
@@ -45,6 +46,7 @@ class CollectionSummary:
     listed: int = 0
     persisted: int = 0
     stale: int = 0
+    ignored_non_dota: int = 0
     errors: int = 0
     backoff_skipped: int = 0
 
@@ -60,6 +62,17 @@ def _safe_match_id(row: object) -> str | None:
         return None
     value = str(row.get("id") or "")
     return value if value.isdigit() else None
+
+
+def _explicit_non_dota_game(row: object) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    value = row.get("game_id")
+    if type(value) is int and value > 0:
+        return value != DOTA2_GAME_ID
+    if isinstance(value, str) and value.isdigit() and int(value) > 0:
+        return int(value) != DOTA2_GAME_ID
+    return False
 
 
 def _log(event: str, **fields: object) -> None:
@@ -89,7 +102,8 @@ class RayBetMatchCollector:
         self._backoff = backoff or ExponentialBackoff()
 
     def collect_once(self) -> CollectionSummary:
-        requests = listed = persisted = stale = errors = backoff_skipped = 0
+        requests = listed = persisted = stale = ignored_non_dota = errors = 0
+        backoff_skipped = 0
         seen: set[str] = set()
         for match_type in OPEN_MATCH_TYPES:
             for page_number in range(1, self._max_pages + 1):
@@ -126,6 +140,9 @@ class RayBetMatchCollector:
                     break
                 listed += len(result.rows)
                 for row in result.rows:
+                    if _explicit_non_dota_game(row):
+                        ignored_non_dota += 1
+                        continue
                     match_id = _safe_match_id(row)
                     if match_id is not None and match_id in seen:
                         continue
@@ -155,6 +172,7 @@ class RayBetMatchCollector:
             listed=listed,
             persisted=persisted,
             stale=stale,
+            ignored_non_dota=ignored_non_dota,
             errors=errors,
             backoff_skipped=backoff_skipped,
         )

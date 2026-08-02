@@ -12,15 +12,17 @@ export function MatchList({
   selectedMatchId,
   asOf,
   onSelect,
+  phase = "live",
 }: {
   matches: LiveMatchSummary[];
   selectedMatchId: string;
   asOf: string;
   onSelect: (matchId: string) => void;
+  phase?: "live" | "prematch";
 }) {
   const asOfTimestamp = Date.parse(asOf);
   return (
-    <div className="match-list" aria-label="实时比赛列表">
+    <div className="match-list" aria-label={phase === "live" ? "实时比赛列表" : "赛前比赛列表"}>
       {matches.map((match) => {
         const selected = match.matchId === selectedMatchId;
         return (
@@ -34,12 +36,18 @@ export function MatchList({
             <span className="match-list-item-main">
               <span className="match-list-meta">
                 <span><Trophy aria-hidden size={14} />{leagueLabel(match)}</span>
-                <Badge appearance="tint" color="danger" size="small">进行中</Badge>
+                <Badge
+                  appearance="tint"
+                  color={phase === "live" ? "danger" : "informative"}
+                  size="small"
+                >
+                  {phase === "live" ? "进行中" : "赛前"}
+                </Badge>
               </span>
               <strong>{match.teamOneName || "队伍一待确认"}<span>vs</span>{match.teamTwoName || "队伍二待确认"}</strong>
               <span className="match-list-foot">
                 <span>{match.bestOf ? `BO${match.bestOf}` : "BO 未知"}</span>
-                <span>地图待确认</span>
+                <span>{phase === "live" ? "地图待确认" : "等待开赛"}</span>
                 <Freshness observedAt={match.updatedAt} now={asOfTimestamp} />
               </span>
             </span>

@@ -13,9 +13,10 @@ class HeroRepository:
     def list(self, *, limit: int = 200, offset: int = 0) -> tuple[Hero, ...]:
         statement = text(
             """
-            SELECT hero_id, localized_name, primary_attr, attack_type, roles
+            SELECT hero_id, localized_name, primary_attr, attack_type, roles,
+                   hero_key
             FROM heroes
-            ORDER BY hero_id
+            ORDER BY localized_name NULLS LAST, hero_id
             LIMIT :limit OFFSET :offset
             """
         )
@@ -30,6 +31,7 @@ class HeroRepository:
                     primary_attr=row["primary_attr"],
                     attack_type=row["attack_type"],
                     roles=row["roles"],
+                    hero_key=row["hero_key"],
                 )
                 for row in rows
             )

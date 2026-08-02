@@ -104,7 +104,11 @@ class StreamResolver:
             self._record_failure(match_id, now, "stream_refresh_failed")
             raise StreamResolutionError("stream_refresh_failed") from error
         try:
-            url = validate_stream_url(response.result.get("live_url"))
+            url = validate_stream_url(
+                response.result.get("live_url")
+                if response.result is not None
+                else None
+            )
         except StreamResolutionError as error:
             self._record_failure(match_id, response.received_at, error.error_code)
             raise

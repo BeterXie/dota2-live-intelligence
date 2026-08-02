@@ -9,6 +9,7 @@ from app.infrastructure.database.repositories.prematch_odds import (
     PrematchOddsRepository,
 )
 from app.infrastructure.database.repositories.rosh import RoshAnalysisRepository
+from app.infrastructure.database.repositories.rosters import RosterRepository
 from app.infrastructure.database.repositories.strategy import (
     StrategyRecommendationRepository,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "PostmatchRepository",
     "PrematchOddsRepository",
     "RoshAnalysisRepository",
+    "RosterRepository",
     "StrategyRecommendationRepository",
     "StreamRepository",
     "TeamIdentityRepository",

@@ -40,7 +40,11 @@ class Client:
         if page > 1:
             return RayBetMatchPage((), NOW)
         if match_type == 1:
-            return RayBetMatchPage((_row("1001"), {"id": "invalid"}), NOW)
+            non_dota = _row("1999")
+            non_dota["game_id"] = 999
+            return RayBetMatchPage(
+                (_row("1001"), non_dota, {"id": "invalid"}), NOW
+            )
         return RayBetMatchPage((_row("1002"),), NOW)
 
 
@@ -62,6 +66,7 @@ def test_collection_isolates_request_and_match_errors_without_secret_logs(
 
     assert [row.raybet_match_id for row in repository.observations] == ["1001", "1002"]
     assert summary.persisted == 2
+    assert summary.ignored_non_dota == 1
     assert summary.errors == 2
     logs = caplog.text
     assert "do-not-log-this-token" not in logs

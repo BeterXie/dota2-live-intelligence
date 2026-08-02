@@ -149,3 +149,21 @@ export async function evaluateStrategy(
   if (recommendation === null) throw new Error("API_RESPONSE_INVALID:strategy");
   return recommendation;
 }
+
+export async function fetchStrategyHistory(
+  signal?: AbortSignal,
+): Promise<StrategyRecommendation[]> {
+  const value = await request("/api/strategy/history?limit=100&offset=0", {
+    signal,
+  });
+  if (!Array.isArray(value)) {
+    throw new Error("API_RESPONSE_INVALID:strategy_history");
+  }
+  return value.map((item) => {
+    const recommendation = parseStrategy(item);
+    if (recommendation === null) {
+      throw new Error("API_RESPONSE_INVALID:strategy_history");
+    }
+    return recommendation;
+  });
+}

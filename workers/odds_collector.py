@@ -127,6 +127,17 @@ class RayBetOddsCollector:
             requests += 1
             try:
                 response = self._client.match_odds(match_id)
+                if response.result is None:
+                    self._backoff.record_success(request_key)
+                    incomplete += 1
+                    _log(
+                        "odds_unavailable",
+                        raybet_match_id=match_id,
+                        phase=self._phase,
+                        observed_at=response.received_at.isoformat(),
+                        status="unavailable",
+                    )
+                    continue
                 normalized = normalize_odds_response(
                     response.result,
                     expected_match_id=match_id,

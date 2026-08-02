@@ -136,6 +136,11 @@ class Client:
         return RayBetOddsResponse(_payload(), NOW)
 
 
+class UnavailableClient:
+    def match_odds(self, match_id: str) -> RayBetOddsResponse:
+        return RayBetOddsResponse(None, NOW)
+
+
 class Store:
     def __init__(self) -> None:
         self.saved: PostmatchResult | None = None
@@ -168,6 +173,17 @@ def test_worker_reconciles_sources_and_evaluates_without_orders() -> None:
     assert summary.confirmed == 1 and summary.evaluations == 3
     assert store.saved is not None and store.saved.winner_side == "radiant"
     assert store.saved.status == "confirmed"
+
+
+def test_worker_keeps_missing_provider_result_pending() -> None:
+    store = Store()
+    summary = PostmatchWorker(
+        Matches(), Drafts(), Teams(), store, UnavailableClient(), clock=lambda: NOW
+    ).collect_once()
+
+    assert summary.pending == 1
+    assert summary.errors == 0
+    assert store.saved is None
 
 
 def test_postmatch_cli_supports_once_and_explicit_interval() -> None:

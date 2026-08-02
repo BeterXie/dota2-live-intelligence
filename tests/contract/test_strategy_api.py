@@ -72,6 +72,16 @@ class Service:
         self.as_of = as_of
         return (_recommendation(),)
 
+    def list_history(
+        self,
+        *,
+        as_of: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[StrategyRecommendation, ...]:
+        self.as_of = as_of
+        return (_recommendation(),)
+
 
 def test_strategy_reads_are_causal_and_contract_is_replayable() -> None:
     service = Service()
@@ -87,6 +97,10 @@ def test_strategy_reads_are_causal_and_contract_is_replayable() -> None:
     history = client.get(
         "/api/matches/match-1/maps/1/strategy/history",
         params={"as_of": NOW.isoformat(), "limit": 10},
+    )
+    all_history = client.get(
+        "/api/strategy/history",
+        params={"as_of": NOW.isoformat(), "limit": 10, "offset": 0},
     )
 
     assert latest.status_code == 200 and history.status_code == 200
@@ -117,6 +131,8 @@ def test_strategy_reads_are_causal_and_contract_is_replayable() -> None:
     assert payload["model_probability"] is None
     assert payload["context_references"][0]["input_type"] == "odds"
     assert history.json() == [payload]
+    assert all_history.status_code == 200
+    assert all_history.json() == [payload]
     assert "order" not in latest.text.casefold()
 
 

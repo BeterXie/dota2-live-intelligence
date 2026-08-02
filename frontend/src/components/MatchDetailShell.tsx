@@ -87,7 +87,7 @@ export function MatchDetailShell({
             <div className="team-score">
               <small>天辉</small>
               <strong>{match.teamOneName || "待确认"}</strong>
-              <span>{gameState ? `${gameState.radiantKills ?? "—"} 击杀 · ${gameState.radiantNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
+              <span>{gameState ? `${gameState.radiantKills ?? "待确认"} 击杀 · ${gameState.radiantNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
             <div className="live-axis">
               <Pulse aria-hidden size={27} weight="duotone" />
@@ -97,7 +97,7 @@ export function MatchDetailShell({
             <div className="team-score team-score-away">
               <small>夜魇</small>
               <strong>{match.teamTwoName || "待确认"}</strong>
-              <span>{gameState ? `${gameState.direKills ?? "—"} 击杀 · ${gameState.direNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
+              <span>{gameState ? `${gameState.direKills ?? "待确认"} 击杀 · ${gameState.direNetworth.toLocaleString("zh-CN")} 经济` : "状态待录入"}</span>
             </div>
           </section>
 

@@ -1,4 +1,8 @@
 import type {
+  DraftCandidatePlayer,
+  DraftContextTeam,
+  DraftHero,
+  DraftPreparation,
   DraftSlot,
   DraftVersion,
   DraftWrite,
@@ -91,6 +95,77 @@ function parseDraft(value: unknown): DraftVersion | null {
   };
 }
 
+function parseCandidatePlayer(value: unknown): DraftCandidatePlayer {
+  if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:draft_context.player");
+  const confidence = number(value.confidence, "confidence");
+  if (confidence < 0 || confidence > 1) {
+    throw new Error("API_RESPONSE_INVALID:draft_context.confidence");
+  }
+  return {
+    playerId: positiveInteger(value.player_id, "player_id"),
+    playerName: value.player_name === null
+      ? null
+      : string(value.player_name, "player_name"),
+    position: positiveInteger(value.position, "position"),
+    confidence,
+    positionSource: string(value.position_source, "position_source"),
+  };
+}
+
+function parseContextTeam(value: unknown): DraftContextTeam {
+  if (!isRecord(value) || !Array.isArray(value.players)) {
+    throw new Error("API_RESPONSE_INVALID:draft_context.team");
+  }
+  if (value.match_side !== "team_one" && value.match_side !== "team_two") {
+    throw new Error("API_RESPONSE_INVALID:draft_context.match_side");
+  }
+  return {
+    matchSide: value.match_side,
+    canonicalTeamId: positiveInteger(value.canonical_team_id, "canonical_team_id"),
+    teamName: value.team_name === null ? null : string(value.team_name, "team_name"),
+    rosterMatchId: value.roster_match_id === null
+      ? null
+      : positiveInteger(value.roster_match_id, "roster_match_id"),
+    players: value.players.map(parseCandidatePlayer),
+  };
+}
+
+function parseHero(value: unknown): DraftHero {
+  if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:draft_context.hero");
+  const attr = value.primary_attr;
+  if (attr !== null && attr !== "str" && attr !== "agi" && attr !== "int" && attr !== "all") {
+    throw new Error("API_RESPONSE_INVALID:draft_context.primary_attr");
+  }
+  return {
+    heroId: positiveInteger(value.hero_id, "hero_id"),
+    localizedName: value.localized_name === null
+      ? null
+      : string(value.localized_name, "localized_name"),
+    primaryAttr: attr,
+    imageUrl: value.image_url === null ? null : string(value.image_url, "image_url"),
+  };
+}
+
+function parseContext(value: unknown): DraftPreparation {
+  if (!isRecord(value) || !Array.isArray(value.teams) || !Array.isArray(value.heroes)) {
+    throw new Error("API_RESPONSE_INVALID:draft_context");
+  }
+  if (value.status !== "ready" && value.status !== "unavailable") {
+    throw new Error("API_RESPONSE_INVALID:draft_context.status");
+  }
+  if (value.source !== "provider_identity_crosswalk") {
+    throw new Error("API_RESPONSE_INVALID:draft_context.source");
+  }
+  return {
+    status: value.status,
+    reason: string(value.reason, "reason"),
+    source: value.source,
+    teams: value.teams.map(parseContextTeam),
+    heroes: value.heroes.map(parseHero),
+    asOf: dateTime(value.as_of, "as_of"),
+  };
+}
+
 function parseGameState(value: unknown): GameStateSnapshot | null {
   if (value === null) return null;
   if (!isRecord(value)) throw new Error("API_RESPONSE_INVALID:game_state");
@@ -143,14 +218,23 @@ export async function fetchLiveInput(
   mapNumber: number,
   asOf: string,
   signal?: AbortSignal,
-): Promise<{ draft: DraftVersion | null; gameState: GameStateSnapshot | null }> {
+): Promise<{
+  draft: DraftVersion | null;
+  context: DraftPreparation;
+  gameState: GameStateSnapshot | null;
+}> {
   const query = `?as_of=${encodeURIComponent(asOf)}`;
   const base = basePath(matchId, mapNumber);
-  const [draft, gameState] = await Promise.all([
+  const [draft, context, gameState] = await Promise.all([
     jsonRequest(`${base}/draft${query}`, { signal }),
+    jsonRequest(`${base}/draft/context${query}`, { signal }),
     jsonRequest(`${base}/game-state${query}`, { signal }),
   ]);
-  return { draft: parseDraft(draft), gameState: parseGameState(gameState) };
+  return {
+    draft: parseDraft(draft),
+    context: parseContext(context),
+    gameState: parseGameState(gameState),
+  };
 }
 
 export async function saveDraft(

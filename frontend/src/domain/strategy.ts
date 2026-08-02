@@ -35,3 +35,8 @@ export type StrategyState =
   | { kind: "empty" }
   | { kind: "ready"; recommendation: StrategyRecommendation }
   | { kind: "error"; message: string };
+
+export type StrategyHistoryState =
+  | { kind: "loading" | "empty" }
+  | { kind: "ready"; recommendations: StrategyRecommendation[] }
+  | { kind: "error"; message: string };

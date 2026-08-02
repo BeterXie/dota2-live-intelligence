@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { fetchLatestStrategy, parseStrategy } from "./strategy";
+import { fetchLatestStrategy, fetchStrategyHistory, parseStrategy } from "./strategy";
 
 const payload = {
   recommendation_id: 1,
@@ -57,4 +57,22 @@ test("rejects unknown actions and naive evidence times", () => {
       { ...payload.context_references[0], observed_at: "2026-08-01T17:00:00" },
     ],
   })).toThrow("API_RESPONSE_INVALID:observed_at");
+});
+
+test("reads the global persisted strategy history", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => [payload],
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const history = await fetchStrategyHistory();
+
+  expect(history).toHaveLength(1);
+  expect(history[0].matchId).toBe("match-1");
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/strategy/history?limit=100&offset=0",
+    expect.objectContaining({ signal: undefined }),
+  );
 });

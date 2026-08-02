@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine
 
-DLI_REVISION = "0010_prematch_odds_v2"
+DLI_REVISION = "0011_draft_context_backfill"
 DLI_VERSION_TABLE = "dli_alembic_version"
 LEGACY_VERSION_TABLE = "alembic_version"
 
@@ -41,8 +41,11 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
     },
     "match_players": {
         "match_id": BigInteger,
+        "account_id": BigInteger,
+        "player_slot": Integer,
         "hero_id": BigInteger,
         "is_radiant": Boolean,
+        "team_id": BigInteger,
     },
     "teams": {
         "team_id": BigInteger,
@@ -60,6 +63,7 @@ REQUIRED_COLUMNS: dict[str, dict[str, ExpectedType]] = {
         "primary_attr": Text,
         "attack_type": Text,
         "roles": Text,
+        "hero_key": Text,
     },
     "raybet_matches": {
         "raybet_match_id": Text,

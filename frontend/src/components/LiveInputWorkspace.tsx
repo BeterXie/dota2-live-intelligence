@@ -33,6 +33,7 @@ export function LiveInputWorkspace({
     <div className="live-input-workspace" key={contextKey}>
       {mutation.kind === "error" ? <MessageBar intent="error">{mutation.message}</MessageBar> : null}
       <DraftEditor
+        context={state.context}
         draft={state.draft}
         mutation={mutation}
         onSave={onSaveDraft}
