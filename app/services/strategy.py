@@ -32,6 +32,10 @@ class StrategyStore(Protocol):
         limit: int,
     ) -> tuple[StrategyRecommendation, ...]: ...
 
+    def list_history(
+        self, *, as_of: datetime, limit: int, offset: int
+    ) -> tuple[StrategyRecommendation, ...]: ...
+
 
 class StrategyService:
     def __init__(
@@ -80,6 +84,21 @@ class StrategyService:
             map_number,
             as_of=_effective_time(as_of),
             limit=limit,
+        )
+
+    def list_history(
+        self,
+        *,
+        as_of: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[StrategyRecommendation, ...]:
+        if not 1 <= limit <= 100:
+            raise ValueError("strategy.history_limit_invalid")
+        if not 0 <= offset <= 100_000:
+            raise ValueError("strategy.history_offset_invalid")
+        return self._repository.list_history(
+            as_of=_effective_time(as_of), limit=limit, offset=offset
         )
 
 

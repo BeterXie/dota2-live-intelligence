@@ -56,6 +56,21 @@ const page = {
   as_of: "2099-01-02T12:00:09Z",
 };
 
+const prematchPage = {
+  ...page,
+  items: [{
+    ...page.items[0],
+    match_id: "rb-pre-1",
+    status: "scheduled",
+    phase: "prematch",
+    latest_odds: {
+      ...page.items[0].latest_odds,
+      phase: "prematch",
+    },
+  }],
+  total: 1,
+};
+
 function draftContext() {
   return {
     status: "ready",
@@ -286,17 +301,22 @@ test("shows the explainable strategy conclusion and evaluates without orders", a
 });
 
 test("renders the error state and retries", async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValueOnce(response({ items: [] }))
-    .mockResolvedValueOnce(response({ ...page, items: [], total: 0 }));
+  let liveRequests = 0;
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/health/components") return Promise.resolve(response([]));
+    liveRequests += 1;
+    return Promise.resolve(response(
+      liveRequests === 1 ? { items: [] } : { ...page, items: [], total: 0 },
+    ));
+  });
   vi.stubGlobal("fetch", fetchMock);
   renderApp();
 
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
 
   expect(await screen.findByText("当前没有实时比赛")).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(liveRequests).toBe(2);
 });
 
 test("validates and persists manual draft and game-state input", async () => {
@@ -422,3 +442,59 @@ test("validates and persists manual draft and game-state input", async () => {
     expect.objectContaining({ method: "POST" }),
   );
 }, 15_000);
+
+test("opens prematch, replay, strategy history, and system health sections", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("status=prematch")) return Promise.resolve(response(prematchPage));
+    if (url.startsWith("/api/matches?")) return Promise.resolve(response(page));
+    if (url === "/api/replay?limit=50&offset=0") return Promise.resolve(response([]));
+    if (url === "/api/strategy/history?limit=100&offset=0") return Promise.resolve(response([]));
+    if (url === "/api/health/components") {
+      return Promise.resolve(response([{
+        component: "raybet_match_collector",
+        status: "ok",
+        heartbeat_at: "2099-01-02T12:00:09Z",
+        last_success_at: "2099-01-02T12:00:09Z",
+        last_error_at: null,
+        error_code: null,
+        details: { persisted: 2 },
+      }]));
+    }
+    if (url.includes("/rosh?")) return Promise.resolve(response(null));
+    if (url.includes("/strategy/latest")) return Promise.resolve(response(null));
+    if (url.includes("/draft/context?")) return Promise.resolve(response(draftContext()));
+    if (url.includes("/draft?") || url.includes("/game-state?")) return Promise.resolve(response(null));
+    return Promise.resolve(response(detailFor(0, 1)));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderApp();
+
+  expect(await screen.findByRole("heading", { name: "Aurora vs Tundra" })).toBeInTheDocument();
+  const prematchTab = screen.getByRole("tab", { name: "赛前预测" });
+  const replayTab = screen.getByRole("tab", { name: "赛后复盘" });
+  const strategyTab = screen.getByRole("tab", { name: "策略记录" });
+  const healthTab = screen.getByRole("tab", { name: "系统状态" });
+  expect(prematchTab).toBeEnabled();
+  expect(replayTab).toBeEnabled();
+  expect(strategyTab).toBeEnabled();
+  expect(healthTab).toBeEnabled();
+
+  fireEvent.click(prematchTab);
+  expect(await screen.findByRole("heading", { name: "Aurora vs Tundra" })).toBeInTheDocument();
+  expect(screen.getByText("赛前赔率")).toBeInTheDocument();
+  expect(screen.getByText("observation-only", { exact: false })).toBeInTheDocument();
+
+  fireEvent.click(replayTab);
+  expect(await screen.findByRole("heading", { name: "赛后复盘" })).toBeInTheDocument();
+  expect(await screen.findByText("暂无已确认复盘")).toBeInTheDocument();
+
+  fireEvent.click(strategyTab);
+  expect(await screen.findByRole("heading", { name: "策略记录" })).toBeInTheDocument();
+  expect(await screen.findByText("暂无持久化策略记录")).toBeInTheDocument();
+
+  fireEvent.click(healthTab);
+  expect(await screen.findByRole("heading", { name: "系统状态" })).toBeInTheDocument();
+  expect(screen.getByText("raybet_match_collector")).toBeInTheDocument();
+  expect(screen.getByText("正常")).toBeInTheDocument();
+});

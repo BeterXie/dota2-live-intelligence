@@ -86,6 +86,7 @@ GET /api/matches/{match_id}/maps/{map_number}/rosh?as_of=<UTC timestamp>
 POST /api/matches/{match_id}/maps/{map_number}/rosh/run
 GET /api/matches/{match_id}/maps/{map_number}/strategy/latest?as_of=<UTC timestamp>
 GET /api/matches/{match_id}/maps/{map_number}/strategy/history?as_of=<UTC timestamp>&limit=50
+GET /api/strategy/history?as_of=<UTC timestamp>&limit=50&offset=0
 POST /api/matches/{match_id}/maps/{map_number}/strategy/evaluate?as_of=<UTC timestamp>
 GET /api/replay?limit=50&offset=0
 GET /api/replay/{match_id}/maps/{map_number}
@@ -94,6 +95,8 @@ GET /api/health/components
 ```
 
 These return paginated summaries or one map-specific detail with the latest complete odds group, safe stream availability, source/freshness metadata, and readiness blockers. Signed stream URLs are never serialized.
+
+The operator UI exposes five working task views: live match input and decisions, pre-match odds and same-match linkage, confirmed post-match replay, global persisted strategy history, and worker health. Empty replay or strategy history is a valid formal-data state and is shown explicitly instead of disabling navigation.
 
 ## RayBet collectors
 

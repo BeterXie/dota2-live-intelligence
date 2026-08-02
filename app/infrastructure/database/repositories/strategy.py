@@ -108,6 +108,31 @@ class StrategyRecommendationRepository:
     ) -> tuple[StrategyRecommendation, ...]:
         return self._read(match_id, map_number, as_of=as_of, limit=limit)
 
+    def list_history(
+        self, *, as_of: datetime, limit: int, offset: int
+    ) -> tuple[StrategyRecommendation, ...]:
+        with self._session_factory() as session:
+            rows = tuple(
+                session.execute(
+                    text(
+                        """
+                        SELECT recommendation_id, raybet_match_id, map_number,
+                               strategy_version, action, recommended_side,
+                               market_type, minimum_price, observed_price,
+                               model_probability, market_probability, edge,
+                               confidence, risk_level, reasons_json, warnings_json,
+                               context_ref_json, context_hash, decided_at
+                        FROM strategy_recommendations_v2
+                        WHERE decided_at <= :as_of
+                        ORDER BY decided_at DESC, recommendation_id DESC
+                        LIMIT :limit OFFSET :offset
+                        """
+                    ),
+                    {"as_of": as_of, "limit": limit, "offset": offset},
+                ).mappings()
+            )
+        return tuple(_recommendation(row) for row in rows)
+
     def _read(
         self, match_id: str, map_number: int, *, as_of: datetime, limit: int
     ) -> tuple[StrategyRecommendation, ...]:

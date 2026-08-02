@@ -52,7 +52,7 @@ export function StrategyPanel({
           <div className="strategy-metrics">
             <span><small>置信度</small><strong>{Math.round(recommendation.confidence * 100)}%</strong></span>
             <span><small>风险</small><strong>{recommendation.riskLevel}</strong></span>
-            <span><small>当前赔率</small><strong>{recommendation.observedPrice?.toFixed(2) ?? "—"}</strong></span>
+            <span><small>当前赔率</small><strong>{recommendation.observedPrice?.toFixed(2) ?? "缺失"}</strong></span>
           </div>
           <ol className="strategy-reasons">
             {recommendation.reasons.slice(0, 5).map((reason) => (

@@ -10,6 +10,7 @@ import type {
 } from "../domain/matches";
 
 const LIVE_MATCHES_URL = "/api/matches?status=live&limit=50";
+const PREMATCH_MATCHES_URL = "/api/matches?status=prematch&limit=50";
 const READINESS_VALUES = new Set<InputReadiness>([
   "ready",
   "stale",
@@ -236,8 +237,11 @@ function parseMatchDetail(value: unknown): MatchDetail {
   };
 }
 
-export async function fetchLiveMatches(signal?: AbortSignal): Promise<LiveMatchesPage> {
-  const response = await fetch(LIVE_MATCHES_URL, {
+async function fetchMatches(
+  url: string,
+  signal?: AbortSignal,
+): Promise<LiveMatchesPage> {
+  const response = await fetch(url, {
     headers: { Accept: "application/json" },
     signal,
   });
@@ -246,6 +250,14 @@ export async function fetchLiveMatches(signal?: AbortSignal): Promise<LiveMatche
   }
 
   return parsePage(await response.json());
+}
+
+export function fetchLiveMatches(signal?: AbortSignal): Promise<LiveMatchesPage> {
+  return fetchMatches(LIVE_MATCHES_URL, signal);
+}
+
+export function fetchPrematchMatches(signal?: AbortSignal): Promise<LiveMatchesPage> {
+  return fetchMatches(PREMATCH_MATCHES_URL, signal);
 }
 
 export async function fetchMatchDetail(

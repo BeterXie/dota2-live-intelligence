@@ -16,20 +16,27 @@ export interface ReplayRecommendation {
   evaluation: ReplayEvaluation | null;
 }
 
+export interface ReplayResult {
+  resultId: number;
+  matchId: string;
+  mapNumber: number;
+  dotaMatchId: number;
+  winnerSide: "radiant" | "dire";
+  durationSeconds: number | null;
+  radiantKills: number | null;
+  direKills: number | null;
+  observedAt: string;
+}
+
 export interface ReplayDetail {
-  result: {
-    resultId: number;
-    matchId: string;
-    mapNumber: number;
-    dotaMatchId: number;
-    winnerSide: "radiant" | "dire";
-    durationSeconds: number | null;
-    radiantKills: number | null;
-    direKills: number | null;
-    observedAt: string;
-  };
+  result: ReplayResult;
   recommendations: ReplayRecommendation[];
 }
+
+export type ReplayListState =
+  | { kind: "loading" | "empty" }
+  | { kind: "ready"; results: ReplayResult[] }
+  | { kind: "error"; message: string };
 
 export type ReplayState =
   | { kind: "idle" }

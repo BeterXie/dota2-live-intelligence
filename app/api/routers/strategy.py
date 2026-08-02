@@ -15,6 +15,7 @@ router = APIRouter(
     prefix="/api/matches/{match_id}/maps/{map_number}/strategy",
     tags=["strategy"],
 )
+history_router = APIRouter(prefix="/api/strategy", tags=["strategy"])
 
 MatchId = Annotated[
     str,
@@ -87,6 +88,23 @@ def _response(
         ),
         context_hash=recommendation.context_hash,
         decided_at=recommendation.decided_at,
+    )
+
+
+@history_router.get(
+    "/history", response_model=tuple[StrategyRecommendationResponse, ...]
+)
+def all_strategy_history(
+    service: Annotated[StrategyService, Depends(get_strategy_service)],
+    as_of: Annotated[AwareDatetime | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> tuple[StrategyRecommendationResponse, ...]:
+    return tuple(
+        _response(recommendation)
+        for recommendation in service.list_history(
+            as_of=as_of, limit=limit, offset=offset
+        )
     )
 
 

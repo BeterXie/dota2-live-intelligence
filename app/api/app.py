@@ -12,6 +12,7 @@ from app.api.routers.live_input import router as live_input_router
 from app.api.routers.matches import router as matches_router
 from app.api.routers.replay import router as replay_router
 from app.api.routers.rosh import router as rosh_router
+from app.api.routers.strategy import history_router as strategy_history_router
 from app.api.routers.strategy import router as strategy_router
 from app.api.routers.team_identities import router as team_identities_router
 from app.infrastructure.database import build_engine, create_session_factory
@@ -159,6 +160,7 @@ def create_app(
     app.include_router(game_state_router)
     app.include_router(rosh_router)
     app.include_router(strategy_router)
+    app.include_router(strategy_history_router)
     app.include_router(replay_router)
     app.include_router(health_router)
     app.include_router(team_identities_router)

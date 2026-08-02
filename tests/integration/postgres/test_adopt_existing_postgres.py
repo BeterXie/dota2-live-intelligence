@@ -1440,6 +1440,12 @@ def test_strategy_recommendation_is_idempotent_causal_and_append_only(
     assert repository.history("strategy-match", 1, as_of=decided_at, limit=10) == (
         saved,
     )
+    assert repository.list_history(
+        as_of=decided_at - timedelta(seconds=1), limit=10, offset=0
+    ) == ()
+    assert repository.list_history(
+        as_of=decided_at, limit=10, offset=0
+    ) == (saved,)
     with adopted_engine.connect() as connection:
         row = (
             connection.execute(
